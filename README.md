@@ -55,5 +55,6 @@ On the pedal: footswitch 2 = bypass (LED 2 on = effect on), footswitch 1
 belongs to the effect, both held for 2 s = reboot into flash mode.
 
 The `.bin` files also work with the browser-based
-[Daisy Web Programmer](https://flash.daisy.audio/) and the
-[Hothouse Flasher](https://clevelandmusicco.github.io/HothouseFlasher/).
+[Hothouse Flasher](https://clevelandmusicco.github.io/HothouseFlasher/) and
+Electrosmith's Daisy Web Programmer (linked from docs.daisy.audio), so you
+can flash without the command line.
