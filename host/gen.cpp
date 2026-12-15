@@ -1,6 +1,7 @@
 // fxgen: write synthetic test signals to WAV files.
 //
-//   fxgen <dir>     writes pluck.wav, sine440.wav, impulse.wav, noise.wav
+//   fxgen <dir>     writes pluck.wav, chords.wav, sine440.wav, impulse.wav,
+//                   noise.wav
 #include <cstdio>
 #include <string>
 
@@ -14,6 +15,7 @@ int main(int argc, char** argv) {
     host::Audio audio;
   } files[] = {
       {"pluck.wav", host::Pluck(0.5f)},
+      {"chords.wav", host::Chords(0.5f)},
       {"sine440.wav", host::Sine(440.0f, 0.4f, 3.0f)},
       {"impulse.wav", host::Impulse(2.0f)},
       {"noise.wav", host::Noise(0.25f, 3.0f)},

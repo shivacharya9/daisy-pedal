@@ -23,7 +23,7 @@ Needs a C++17 compiler, CMake and Make (macOS: `xcode-select --install` and
 ```sh
 git clone --recursive <this repo>
 make test                                   # build + run all tests
-make sounds                                 # synthetic guitar riff etc. in audio/
+make sounds                                 # synthetic riff, strummed chords etc. in audio/
 make render EFFECT=overdrive ARGS='--k1 0.8 --t1 mid'
 open audio/out/overdrive.wav                # listen
 make render EFFECT=tremolo ARGS='--sweep k1'   # hear the rate knob sweep

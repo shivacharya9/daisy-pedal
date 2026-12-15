@@ -74,4 +74,45 @@ inline Audio Pluck(float peak = 0.5f, float sr = 48000.0f) {
   return a;
 }
 
+// Strummed chords, for judging polyphonic effects (octavers, harmonisers):
+// E5 power chord, open G, open D, open E minor, each strummed down with
+// 15 ms between strings and left to ring for 2 s. Same Karplus-Strong
+// strings as Pluck(), normalised to `peak`.
+inline Audio Chords(float peak = 0.5f, float sr = 48000.0f) {
+  const std::vector<std::vector<float>> chords = {
+      {82.41f, 123.47f, 164.81f},                                  // E5
+      {98.00f, 123.47f, 146.83f, 196.00f, 246.94f, 392.00f},       // G
+      {146.83f, 220.00f, 293.66f, 369.99f},                        // D
+      {82.41f, 123.47f, 164.81f, 196.00f, 246.94f, 329.63f},       // Em
+  };
+  const float chord_len = 2.0f, strum = 0.015f;
+  Audio a = Silence(chord_len * chords.size() + 1.0f, sr);
+  uint32_t rng = 4242;
+  for (size_t c = 0; c < chords.size(); ++c) {
+    for (size_t s = 0; s < chords[c].size(); ++s) {
+      const size_t period = size_t(sr / chords[c][s]);
+      std::vector<float> line(period);
+      for (auto& v : line) {
+        rng = rng * 1664525u + 1013904223u;
+        v = (rng >> 8) / 8388608.0f - 1.0f;
+      }
+      const size_t start = size_t((c * chord_len + s * strum) * sr);
+      const size_t len = size_t((chord_len - s * strum) * sr);
+      size_t idx = 0;
+      for (size_t i = 0; i < len && start + i < a.frames(); ++i) {
+        const size_t next = (idx + 1) % period;
+        const float out = line[idx];
+        line[idx] = 0.998f * 0.5f * (line[idx] + line[next]);
+        idx = next;
+        a.left[start + i] += out;
+      }
+    }
+  }
+  float max = 1e-9f;
+  for (float v : a.left) max = std::fmax(max, std::fabs(v));
+  for (size_t i = 0; i < a.frames(); ++i)
+    a.right[i] = a.left[i] = a.left[i] * peak / max;
+  return a;
+}
+
 }  // namespace host
