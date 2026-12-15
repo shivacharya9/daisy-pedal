@@ -13,6 +13,7 @@ sustained chords. It is not the low-latency version.
 | Knob 2 | Octave down level | 0 to 100% (linear) |
 | Knob 3 | Octave up level | 0 to 100% (linear) |
 | Toggle 1 | Frame size N | up = 1024 (27 ms lag), middle = 2048 (53 ms), down = 4096 (107 ms) |
+| Toggle 2 | Sub low cut | up = off, middle = 120 Hz, down = 200 Hz (4th-order, on the octave-down voice's input) |
 
 The octave levels are applied once per frame. Overlap-add crossfades the
 frames, so turning a knob glides over about N samples without clicking.
@@ -72,6 +73,12 @@ steps. CMSIS-DSP's would be faster but cannot be paused.
 - **Close peaks shifted down overlap.** The regions of two notes can land
   on top of each other after f/2, which adds a little roughness on dense
   chords.
+- **Sub low cut (Toggle 2).** The sub of the lowest fundamentals (41 to
+  55 Hz) is mostly rumble, and it is where the PV is least accurate. The
+  low cut drops those peaks before they are shifted. The sub of the 2nd
+  and 3rd harmonics still makes you hear the octave down (the "missing
+  fundamental" effect), so it sounds tighter, not thinner. Phone speakers
+  cannot play below ~100 Hz at all, so judge subs on headphones.
 - Phase locking keeps the "phasiness" low but not zero. The octave up is
   the most exposed, because shifting up doubles any phase error.
 

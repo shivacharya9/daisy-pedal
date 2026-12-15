@@ -151,3 +151,21 @@ TEST(octave_pv_dry_only_is_clean) {
     worst = std::fmax(worst, std::fabs(out.left[i] - in.left[i]));
   CHECK(worst < 1e-4f);
 }
+
+// Sub low cut: a low E (82 Hz) loses its 41 Hz sub, an A3 (220 Hz) keeps
+// its 110 Hz sub.
+TEST(octave_pv_sub_low_cut_removes_the_lowest_subs) {
+  for (float hz : {82.41f, 220.0f}) {
+    const auto in = host::Sine(hz, 0.4f, 2.0f);
+    float level[2];
+    for (int cut = 0; cut < 2; ++cut) {
+      fx::octave_pv::Effect fx;
+      fx.Init(kSr);
+      fx::Controls c = OctavesOnly(1.0f, 0.0f, fx::Toggle::Down);
+      c.toggle[1] = cut ? fx::Toggle::Middle : fx::Toggle::Up;
+      level[cut] = Level(host::RunEffect(fx, in, c), hz / 2, 48000, 96000);
+    }
+    if (hz < 100) CHECK_MSG(level[1] < 0.3f * level[0], "41 Hz sub not cut (-13 dB expected)");
+    else CHECK_MSG(level[1] > 0.8f * level[0], "110 Hz sub cut too much");
+  }
+}

@@ -16,7 +16,8 @@
 //                                        -> IFFT -> window -> overlap-add
 //
 // Frame size N is set by Toggle 1 (1024 / 2048 / 4096), the hop is N/4
-// ("4x overlap": every input sample is in 4 frames).
+// ("4x overlap": every input sample is in 4 frames). Toggle 2 is a low cut
+// on what feeds the octave-down voice (see SubLowCut()).
 //
 // WHY PEAKS, NOT BINS (Laroche & Dolson 1999, "New phase-vocoder techniques
 // for pitch-shifting, harmonizing and other exotic effects")
@@ -90,7 +91,7 @@ class Effect final : public EffectBase {
         {"Dry level (0 to 100%)", "Octave down level (0 to 100%)",
          "Octave up level (0 to 100%)", nullptr, nullptr, nullptr},
         {"Frame: up=1024 (27 ms) mid=2048 (53 ms) down=4096 (107 ms)",
-         nullptr, nullptr},
+         "Sub low cut: up=off mid=120 Hz down=200 Hz", nullptr},
         nullptr,
         0.3f,  // the last frame drains out of the overlap-add within ~0.2 s
     };
@@ -114,6 +115,8 @@ class Effect final : public EffectBase {
     gain_[1].SetTarget(MapLin(c.knob[2], 0.0f, 1.0f));
     static constexpr size_t kSizes[3] = {1024, 2048, 4096};
     requested_n_ = kSizes[int(c.toggle[0])];
+    static constexpr float kLowCut[3] = {0.0f, 120.0f, 200.0f};
+    sub_low_cut_hz_ = kLowCut[int(c.toggle[1])];
     // Changing N means starting the PV over. Fade the octaves out first
     // (a few ms) so the restart does not click.
     switch_fade_.SetTarget(requested_n_ == n_ ? 1.0f : 0.0f);
@@ -345,7 +348,8 @@ class Effect final : public EffectBase {
         if (target < 1 || target > long(bins_) - 2) continue;
         const long shift = target - long(kp);
         const float theta = WrapPi(theta_prev[v][kp] + (r - 1.0f) * w * hop);
-        const float g = frame_gain_[v] * ola_gain_;
+        float g = frame_gain_[v] * ola_gain_;
+        if (v == 0) g *= SubLowCut(f_bins * sr_ / float(n_));
         const Complex rot = {g * std::cos(theta), g * std::sin(theta)};
         for (size_t k = lo; k <= hi; ++k) {
           theta_now[v][k] = theta;
@@ -367,6 +371,23 @@ class Effect final : public EffectBase {
     }
   }
 
+  // Low cut for the octave-down voice, applied to each peak by its *input*
+  // frequency f: the magnitude of a 4th-order Butterworth high-pass,
+  // |H| = (f/fc)^4 / sqrt(1 + (f/fc)^8). For a steady note this is the same
+  // as high-passing the input before octaving, but costs nothing (one
+  // multiply per peak) and leaves the octave-up voice untouched.
+  // Why: the sub of a low E fundamental lands at 41 Hz, which is mostly
+  // felt, not heard, and is where the PV is least accurate (its peaks are
+  // only a few bins from DC and from each other). The sub of the 2nd and
+  // 3rd harmonics (82, 123 Hz) still makes the ear hear the octave down:
+  // the "missing fundamental" effect.
+  float SubLowCut(float f_hz) const {
+    if (sub_low_cut_hz_ <= 0.0f) return 1.0f;
+    const float x = f_hz / sub_low_cut_hz_;
+    const float x4 = x * x * x * x;
+    return x4 / std::sqrt(1.0f + x4 * x4);
+  }
+
   static float WrapPi(float a) {
     return a - kTwoPi * std::floor((a + kPi) / kTwoPi);
   }
@@ -374,6 +395,7 @@ class Effect final : public EffectBase {
   float sr_ = 48000.0f;
   size_t n_ = 2048, hop_ = 512, bins_ = 1025, requested_n_ = 2048;
   float ola_gain_ = 1.0f;
+  float sub_low_cut_hz_ = 0.0f;
 
   // FFT scratch and twiddles stay in internal RAM (this object is a global
   // in the firmware): the FFT jumps around in memory, which is slow from
