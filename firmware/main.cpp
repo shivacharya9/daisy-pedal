@@ -1,0 +1,105 @@
+// Pedal firmware: connects ONE effect from effects/ to the Hothouse hardware.
+//
+// You normally never edit this file. Pick the effect at build time:
+//   make -C firmware EFFECT=tremolo
+//
+// What this file does, so effects don't have to:
+//   - reads the 6 knobs, 3 toggles and footswitch 1 into fx::Controls
+//   - footswitch 2 toggles bypass (click-free crossfade), LED 2 shows on/off
+//   - LED 1 lights while footswitch 1 is held
+//   - holding BOTH footswitches for 2 s reboots into flash (DFU) mode
+//   - measures CPU load; build with LOG=1 to print it over USB serial
+#include "daisy_seed.h"
+#include "fx/bypass.h"
+#include "fx/controls.h"
+#include "hothouse.h"
+
+// FX_HEADER and FX_CLASS are set by the Makefile from EFFECT=<name>.
+#include FX_HEADER
+
+using clevelandmusicco::Hothouse;
+using daisy::AudioHandle;
+
+namespace {
+
+Hothouse hw;
+FX_CLASS effect;
+fx::BypassFader bypass;
+daisy::Led led_fs1, led_bypass;
+daisy::CpuLoadMeter cpu;
+
+// Guitar is mono: by default the left input feeds both channels so effects
+// can still produce stereo output. Set FX_STEREO_IN=1 for true stereo input.
+#ifndef FX_STEREO_IN
+#define FX_STEREO_IN 0
+#endif
+
+fx::Controls ReadControls() {
+  fx::Controls c;
+  for (int i = 0; i < fx::kNumKnobs; ++i)
+    c.knob[i] = hw.GetKnobValue(static_cast<Hothouse::Knob>(i));
+  for (int i = 0; i < fx::kNumToggles; ++i)
+    c.toggle[i] = static_cast<fx::Toggle>(
+        hw.GetToggleswitchPosition(static_cast<Hothouse::Toggleswitch>(i)));
+  c.fs1_pressed = hw.switches[Hothouse::FOOTSWITCH_1].RisingEdge();
+  c.fs1_held = hw.switches[Hothouse::FOOTSWITCH_1].Pressed();
+  return c;
+}
+
+void AudioCallback(AudioHandle::InputBuffer in, AudioHandle::OutputBuffer out,
+                   size_t size) {
+  cpu.OnBlockStart();
+  hw.ProcessAllControls();
+
+  if (hw.switches[Hothouse::FOOTSWITCH_2].RisingEdge())
+    bypass.Set(!bypass.Bypassed());
+
+  const fx::Controls c = ReadControls();
+  const float* in_r = FX_STEREO_IN ? in[1] : in[0];
+
+  effect.SetControls(c);
+  effect.Process(in[0], in_r, out[0], out[1], size);
+  bypass.Apply(in[0], in_r, out[0], out[1], size);
+
+  led_fs1.Set(c.fs1_held ? 1.0f : 0.0f);
+  led_bypass.Set(bypass.Bypassed() ? 0.0f : 1.0f);
+  cpu.OnBlockEnd();
+}
+
+}  // namespace
+
+int main() {
+  hw.Init(true);  // true = run the CPU at full 480 MHz
+  hw.SetAudioBlockSize(48);  // 1 ms per block at 48 kHz
+  hw.SetAudioSampleRate(daisy::SaiHandle::Config::SampleRate::SAI_48KHZ);
+
+  led_fs1.Init(hw.seed.GetPin(Hothouse::LED_1), false);
+  led_bypass.Init(hw.seed.GetPin(Hothouse::LED_2), false);
+
+  effect.Init(hw.AudioSampleRate());
+  bypass.Init(hw.AudioSampleRate(), /*bypassed=*/false);
+  cpu.Init(hw.AudioSampleRate(), hw.AudioBlockSize());
+
+#if defined(FX_LOG)
+  hw.seed.StartLog(false);  // USB serial; open it with any serial monitor
+#endif
+
+  hw.StartAdc();
+  hw.StartAudio(AudioCallback);
+
+  uint32_t ticks = 0;
+  while (true) {
+    hw.DelayMs(10);
+    led_fs1.Update();
+    led_bypass.Update();
+    hw.CheckResetToBootloader();
+#if defined(FX_LOG)
+    if (++ticks % 100 == 0)  // once a second
+      hw.seed.PrintLine("cpu avg " FLT_FMT3 "%%  max " FLT_FMT3 "%%",
+                        FLT_VAR3(cpu.GetAvgCpuLoad() * 100.0f),
+                        FLT_VAR3(cpu.GetMaxCpuLoad() * 100.0f));
+#else
+    (void)ticks;
+#endif
+  }
+}

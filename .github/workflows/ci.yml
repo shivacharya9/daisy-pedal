@@ -1,0 +1,27 @@
+name: build-and-test
+on: [push, pull_request]
+jobs:
+  desktop-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - run: make test
+  firmware:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
+      - run: make libs
+      - name: Build every effect
+        run: |
+          for e in $(ls effects | grep -v '^_'); do
+            make firmware EFFECT=$e
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-bins
+          path: firmware/build/*/*.bin

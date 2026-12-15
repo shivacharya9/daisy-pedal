@@ -1,0 +1,34 @@
+# Pedal firmware build. Run from the repo root:
+#   make -C firmware EFFECT=tremolo            build
+#   make -C firmware EFFECT=tremolo program-dfu  flash over USB (DFU mode)
+#   make -C firmware EFFECT=tremolo LOG=1      also print CPU load over USB
+#
+# Build libDaisy and DaisySP once first:  make -C lib/libDaisy && make -C lib/DaisySP
+
+EFFECT ?= passthrough
+ROOT := ..
+
+ifeq ($(wildcard $(ROOT)/effects/$(EFFECT)/effect.h),)
+$(error No effect named '$(EFFECT)': expected effects/$(EFFECT)/effect.h)
+endif
+
+TARGET = $(EFFECT)
+# Separate build folder per effect, so switching EFFECT never reuses stale objects.
+override BUILD_DIR = build/$(EFFECT)$(if $(filter 1,$(LOG)),-log)
+$(shell mkdir -p build)
+
+CPP_SOURCES = main.cpp $(ROOT)/hothouse/hothouse.cpp
+C_INCLUDES = -I$(ROOT)/core -I$(ROOT)/hothouse -I$(ROOT)
+C_DEFS = -DFX_FIRMWARE \
+         '-DFX_HEADER="effects/$(EFFECT)/effect.h"' \
+         -DFX_CLASS=fx::$(EFFECT)::Effect
+ifeq ($(LOG),1)
+C_DEFS += -DFX_LOG
+endif
+CPP_STANDARD = -std=gnu++17
+OPT = -O2
+
+LIBDAISY_DIR = $(ROOT)/lib/libDaisy
+DAISYSP_DIR = $(ROOT)/lib/DaisySP
+SYSTEM_FILES_DIR = $(LIBDAISY_DIR)/core
+include $(SYSTEM_FILES_DIR)/Makefile

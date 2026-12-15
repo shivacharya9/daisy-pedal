@@ -1,0 +1,5 @@
+build/
+firmware/build/
+audio/
+.DS_Store
+.vscode/
