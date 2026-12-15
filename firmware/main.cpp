@@ -28,8 +28,10 @@ fx::BypassFader bypass;
 daisy::Led led_fs1, led_bypass;
 daisy::CpuLoadMeter cpu;
 
-// Guitar is mono: by default the left input feeds both channels so effects
-// can still produce stereo output. Set FX_STEREO_IN=1 for true stereo input.
+// Hothouse stereo kit: guitar is mono, so by default the LEFT input jack
+// feeds both channels and effects can still produce stereo output (the
+// "mono-to-stereo" mode on the Hothouse wiki). Build with STEREO_IN=1 for
+// true stereo input, e.g. after a stereo chorus earlier in the chain.
 #ifndef FX_STEREO_IN
 #define FX_STEREO_IN 0
 #endif

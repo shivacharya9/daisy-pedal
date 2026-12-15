@@ -2,6 +2,7 @@
 #   make -C firmware EFFECT=tremolo            build
 #   make -C firmware EFFECT=tremolo program-dfu  flash over USB (DFU mode)
 #   make -C firmware EFFECT=tremolo LOG=1      also print CPU load over USB
+#   make -C firmware EFFECT=tremolo STEREO_IN=1  use both inputs
 #
 # Build libDaisy and DaisySP once first:  make -C lib/libDaisy && make -C lib/DaisySP
 
@@ -14,7 +15,7 @@ endif
 
 TARGET = $(EFFECT)
 # Separate build folder per effect, so switching EFFECT never reuses stale objects.
-override BUILD_DIR = build/$(EFFECT)$(if $(filter 1,$(LOG)),-log)
+override BUILD_DIR = build/$(EFFECT)$(if $(filter 1,$(LOG)),-log)$(if $(filter 1,$(STEREO_IN)),-stereo)
 $(shell mkdir -p build)
 
 CPP_SOURCES = main.cpp $(ROOT)/hothouse/hothouse.cpp
@@ -24,6 +25,11 @@ C_DEFS = -DFX_FIRMWARE \
          -DFX_CLASS=fx::$(EFFECT)::Effect
 ifeq ($(LOG),1)
 C_DEFS += -DFX_LOG
+endif
+# STEREO_IN=1: use both inputs (stereo source, or a stereo effect before
+# this one). Default: left input feeds both channels (mono guitar).
+ifeq ($(STEREO_IN),1)
+C_DEFS += -DFX_STEREO_IN=1
 endif
 CPP_STANDARD = -std=gnu++17
 OPT = -O2
