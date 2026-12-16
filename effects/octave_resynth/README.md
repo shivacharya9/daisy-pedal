@@ -47,7 +47,8 @@ measurement makes a slightly wobbling tone, not new frequencies. The
   a 3 ms confirmation, and 30 ms of absence before letting go.
 
 ## Measured (desktop)
-- Sine in: level is flat within ±1 dB from 82 Hz to 1.32 kHz in every mode.
+- Sine in: the level is within ±0.5 dB from 110 Hz to 1.32 kHz in every
+  mode, and 1.5 dB lower on a low E (the 55 Hz input high-pass, as in v3).
 - E2 + B2: the out-of-place sum tone in the octave up is 0.030 in fast mode
   (v3 fast: 0.064, v2: 0.062) and 0.004 in clean mode (v3 clean: 0.010).
 - On Shiv's recording, the octave up's stray sound (energy away from the

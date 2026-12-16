@@ -55,8 +55,9 @@ The `effect.h` header comment explains each part. The key ideas:
    wasn't needed.
 
 ## Measured (desktop)
-- Sine in: the level is within ±0.4 dB from 70 Hz to 1.32 kHz, through the
-  crossover, in every mode. Purity is 60+ dB.
+- Sine in: the level is within ±0.5 dB from 110 Hz to 1.32 kHz, through
+  the crossover, in every mode. The 55 Hz input high-pass takes 1.5 dB off
+  a low E (as in v3). Purity is 60+ dB.
 - E2 + B2 in clean mode: the stray sum tone in the octave up is 0.0001
   (v3 clean: 0.010, v4a clean: 0.004).
 - "Wrong" sound on the additive test chords (E5, G, D, Em), in dB below the
