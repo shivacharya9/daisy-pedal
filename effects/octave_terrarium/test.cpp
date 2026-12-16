@@ -135,3 +135,31 @@ TEST(octave_terrarium_dry_only_is_clean) {
     worst = std::fmax(worst, std::fabs(out.left[i] - in.left[i]));
   CHECK(worst < 1e-4f);
 }
+
+// Toggle 3 [F]: the phase-corrected octave up reaches half level on an A4
+// at least twice as fast as the original (on a pure A4 sine: over 32 ms -> 16 ms).
+TEST(octave_terrarium_fast_up_speaks_sooner) {
+  float ms[2];
+  for (int fast = 0; fast < 2; ++fast) {
+    host::Audio in = host::Silence(1.0f);
+    const size_t onset = 24000;
+    for (size_t i = onset; i < in.frames(); ++i)
+      in.left[i] = in.right[i] = 0.4f * std::sin(2 * M_PI * 440.0 * (i - onset) / kSr);
+    fx::octave_terrarium::Effect fx;
+    fx.Init(kSr);
+    fx::Controls c = Wet(0.0f, 0.5f, 0.0f);
+    c.toggle[2] = fast ? fx::Toggle::Middle : fx::Toggle::Up;
+    const auto out = host::RunEffect(fx, in, c);
+    const float final_level = Level(out, 880.0f, onset + 9600, onset + 19200);
+    size_t i = onset;
+    while (i + 96 < out.frames()) {
+      float p = 0;
+      for (size_t j = i; j < i + 96; ++j) p = std::fmax(p, std::fabs(out.left[j]));
+      if (p > 0.5f * final_level) break;
+      i += 48;
+    }
+    ms[fast] = (i - onset) / 48.0f;
+  }
+  CHECK_MSG(ms[1] < 0.5f * ms[0], std::to_string(ms[1]) + " vs " + std::to_string(ms[0]) + " ms");
+  CHECK_MSG(ms[1] < 20.0f, std::to_string(ms[1]) + " ms");
+}

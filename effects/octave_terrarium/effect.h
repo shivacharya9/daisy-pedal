@@ -31,6 +31,9 @@
 //
 // It also offers two octaves down (the square root of the octave down).
 //
+// ONE ADDITION [F] (Toggle 3, off = the original): a phase-corrected octave
+// up, which reaches full level 2-3x sooner (see Band::Update).
+//
 //   in -+------------------------------------------- x dry ----------> + -> limit -> out
 //       |                                                              ^
 //       +-> 48k -> 8k -> 80 bands -> up, down, down2 -> levels -> 48k  |
@@ -59,7 +62,8 @@ class Effect final : public EffectBase {
          "Octave up level (unity at noon)", "Two octaves down level (unity at noon)", nullptr,
          nullptr},
         {"Octave EQ: up=Terrarium (-11 dB highs, +5 dB lows) mid=half down=flat",
-         "Sub low cut: up=off mid=120 Hz down=200 Hz", nullptr},
+         "Sub low cut: up=off mid=120 Hz down=200 Hz",
+         "Octave up: up=original mid=fast (phase-corrected) down=fast, slower frequency average"},
         nullptr,
         0.3f,
     };
@@ -100,6 +104,10 @@ class Effect final : public EffectBase {
       high_shelf_.HighShelf(-11.0f * kScale[eq], 140.0f, sr_);
       low_shelf_.LowShelf(5.0f * kScale[eq], 160.0f, sr_);
     }
+    // [F] Toggle 3: frequency averaging for the fast octave up (2 or 8 ms).
+    static constexpr float kFastMs[3] = {0.0f, 2.0f, 8.0f};
+    const float ms = kFastMs[int(c.toggle[2])];
+    fast_a_ = ms > 0.0f ? 1.0f - std::exp(-1.0f / (0.001f * ms * fs_)) : 0.0f;
     static constexpr float kLowCut[3] = {0.0f, 120.0f, 200.0f};
     const float cut = kLowCut[int(c.toggle[1])];
     if (cut != low_cut_hz_) {
@@ -150,6 +158,21 @@ class Effect final : public EffectBase {
     Complex s1, s2, y;       // state, output
     Complex down1;
     float down1_sign = 1.0f, down2_sign = 1.0f;
+    // [F] Fast up (Toggle 3, not in the original): the band's mean
+    // frequency (from the 1-sample turn y[n] conj(y[n-1]), averaged over
+    // ~2 ms) and the filter's phase there, which is undone before doubling.
+    Complex lag1, rot = {1.0f, 0.0f};
+    int tick = 0;
+
+    // Unit-length phase of the band's response at w (rad/sample).
+    Complex Phase(float w) const {
+      const Complex e1 = {std::cos(w), -std::sin(w)}, e2 = {std::cos(2 * w), -std::sin(2 * w)};
+      const Complex num = Complex{d0, 0.0f} + d1 * e1 + d2 * e2;
+      const Complex den = Complex{1.0f, 0.0f} + c1 * e1 + c2 * e2;
+      const Complex h = num * Conj(den);
+      const float m2 = Norm2(h);
+      return m2 > 1e-30f ? (1.0f / std::sqrt(m2)) * h : Complex{1.0f, 0.0f};
+    }
 
     void Design(float center, float fs, float bw) {
       // Audio EQ Cookbook low-pass (Q = 1/sqrt 2) with cutoff bw/2, then
@@ -168,7 +191,9 @@ class Effect final : public EffectBase {
       const double k1 = -2.0 * cw / a0, k2 = (1.0 - std::sqrt(2.0) * sw / 2.0) / a0;
       c1 = {float(e1r * k1), float(e1i * k1)};
       c2 = {float(e2r * k2), float(e2i * k2)};
-      s1 = s2 = y = down1 = {};
+      s1 = s2 = y = down1 = lag1 = {};
+      rot = {1.0f, 0.0f};
+      tick = 0;
       down1_sign = down2_sign = 1.0f;
     }
 
@@ -182,7 +207,7 @@ class Effect final : public EffectBase {
       return {v.re * c + v.im * d, v.im * c - v.re * d};  // v * conj(half)
     }
 
-    void Update(float x, float& up, float& dn1, float& dn2, float dw) {
+    void Update(float x, float& up, float& dn1, float& dn2, float dw, float fast_a) {
       const Complex prev_y = y;
       y = s2 + Complex{d0 * x, 0.0f};
       s2 = s1 + x * d1 - c1 * y;
@@ -193,7 +218,19 @@ class Effect final : public EffectBase {
       const float m2 = Norm2(y);
       if (m2 < 1e-24f) return;
       const float inv = 1.0f / std::sqrt(m2);
-      up += (y.re * y.re - y.im * y.im) * inv;  // Re(y^2 / |y|)
+      if (fast_a > 0.0f) {
+        // [F] Each band near a partial sees it shifted by its own filter
+        // phase. Doubling doubles those shifts, so in the original the
+        // bands' octaves add up partly out of step, and it takes the
+        // narrow filters' full ring-up before the sum settles. Undo the
+        // phase first and they add in step from the start.
+        lag1 = lag1 + fast_a * (Conj(prev_y) * y - lag1);
+        if ((++tick & 3) == 0) rot = Conj(Phase(std::atan2(lag1.im, lag1.re)));
+        const Complex yc = y * rot;
+        up += (yc.re * yc.re - yc.im * yc.im) * inv;
+      } else {
+        up += (y.re * y.re - y.im * y.im) * inv;  // Re(y^2 / |y|)
+      }
       const Complex prev_down1 = down1;
       down1 = down1_sign * HalfAngle(y, inv);
       if (down1.re < 0.0f && std::signbit(down1.im) != std::signbit(prev_down1.im))
@@ -207,14 +244,17 @@ class Effect final : public EffectBase {
 
   float OctaveStep(float x) {
     float up = 0.0f, dn1 = 0.0f, dn2 = 0.0f;
-    for (int n = 0; n < kBands; ++n) bands_[n].Update(x, up, dn1, dn2, down_weight_[n]);
+    for (int n = 0; n < kBands; ++n) bands_[n].Update(x, up, dn1, dn2, down_weight_[n], fast_a_);
     return FlushDenormal(level_[1].Next() * up + level_[0].Next() * dn1 + level_[2].Next() * dn2);
   }
 
-  // A newest-last history: buf[size-1] is the latest sample.
+  // Newest-first history, as in the Terrarium's ring buffers: buf[0] is the
+  // latest sample, buf[j] the j-th latest. The filters below read
+  // buf[offset + i] exactly as the original does (the offsets skip the
+  // newest few samples, which adds a little delay but keeps it identical).
   static void Push(float* buf, int size, float x) {
-    for (int i = 0; i < size - 1; ++i) buf[i] = buf[i + 1];
-    buf[size - 1] = x;
+    for (int i = size - 1; i > 0; --i) buf[i] = buf[i - 1];
+    buf[0] = x;
   }
 
   // The Terrarium's resampling filters, coefficients copied verbatim.
@@ -332,6 +372,7 @@ class Effect final : public EffectBase {
   Shelf high_shelf_, low_shelf_;
   int eq_mode_ = -1;
   float low_cut_hz_ = -1.0f;
+  float fast_a_ = 0.0f;  // 0 = original octave up
   bool first_controls_ = true;
 };
 
