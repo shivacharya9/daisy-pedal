@@ -41,10 +41,41 @@ constexpr float kFallPerHop = 0.25f;  // see octave_lpv
 constexpr size_t kMinFall = 8;        // a steeper end raises the window's sidelobes
 
 inline float WrapPi(float a) { return a - kTwoPi * std::floor((a + kPi) / kTwoPi); }
-inline Complex Polar(float mag, float phase) {
-  return {mag * std::cos(phase), mag * std::sin(phase)};
+// Fast sine/cosine and atan2. The shifters call these thousands of times a
+// frame (once per bin near every peak), and the library versions were the
+// biggest single cost (on the Daisy, newlib's atan2f/sinf/cosf are slow,
+// general-purpose routines). These polynomials are accurate to ~1e-5
+// radians (phase errors 100 dB below the signal), which no one can hear.
+inline void FastSinCos(float a, float& s, float& c) {
+  // Reduce to r in [-pi/4, pi/4] plus a quarter-turn count q, then rotate.
+  const float q = std::nearbyint(a * (2.0f / kPi));
+  const float r = a - q * (0.5f * kPi), r2 = r * r;
+  const float sr = r * (1.0f + r2 * (-1.0f / 6 + r2 * (1.0f / 120 + r2 * (-1.0f / 5040))));
+  const float cr = 1.0f + r2 * (-0.5f + r2 * (1.0f / 24 + r2 * (-1.0f / 720 + r2 * (1.0f / 40320))));
+  switch (int(q) & 3) {
+    case 0: s = sr, c = cr; break;
+    case 1: s = cr, c = -sr; break;
+    case 2: s = -sr, c = -cr; break;
+    default: s = -cr, c = sr; break;
+  }
 }
-inline float Arg(Complex z) { return std::atan2(z.im, z.re); }
+inline float FastAtan2(float y, float x) {
+  const float ax = std::fabs(x), ay = std::fabs(y);
+  const float mx = ax > ay ? ax : ay, mn = ax > ay ? ay : ax;
+  if (mx == 0.0f) return 0.0f;
+  const float t = mn / mx, t2 = t * t;  // atan(t) on [0, 1], minimax fit
+  float a = t * (0.99997726f + t2 * (-0.33262347f + t2 * (0.19354346f + t2 * (-0.11643287f +
+                 t2 * (0.05265332f + t2 * -0.01172120f)))));
+  if (ay > ax) a = 0.5f * kPi - a;
+  if (x < 0.0f) a = kPi - a;
+  return y < 0.0f ? -a : a;
+}
+inline Complex Polar(float mag, float phase) {
+  float s, c;
+  FastSinCos(phase, s, c);
+  return {mag * c, mag * s};
+}
+inline float Arg(Complex z) { return FastAtan2(z.im, z.re); }
 // a * conj(b)
 inline Complex MulConj(Complex a, Complex b) {
   return {a.re * b.re + a.im * b.im, a.im * b.re - a.re * b.im};
@@ -143,6 +174,22 @@ class LowDelayStft {
   float wsum_ = 1.0f;
 };
 
+// Median of 9 values with a fixed compare-and-swap network (Paeth/Devillard
+// "opt_med9", 19 min/max pairs, no branches). It gives exactly the same
+// answer as sorting, about 5x faster than std::nth_element on 9 floats,
+// which mattered: the mask runs it for every bin of every frame.
+inline float Median9(float* p) {
+  auto s = [p](int a, int b) {
+    const float lo = p[a] < p[b] ? p[a] : p[b], hi = p[a] < p[b] ? p[b] : p[a];
+    p[a] = lo;
+    p[b] = hi;
+  };
+  s(1, 2); s(4, 5); s(7, 8); s(0, 1); s(3, 4); s(6, 7); s(1, 2); s(4, 5); s(7, 8);
+  s(0, 3); s(5, 8); s(4, 7); s(3, 6); s(1, 4); s(2, 5); s(4, 7); s(4, 2); s(6, 4);
+  s(4, 2);
+  return p[4];
+}
+
 // The tonal mask of octave_hpss (v8c), shared: each bin is compared with
 // the median magnitude of the bins around it (every other bin within
 // +-8, to halve the work); a bin far above its
@@ -163,8 +210,14 @@ inline void TonalMask(const Complex* in, Complex* out, float* mag, size_t bins, 
       const long i = long(k) + j;
       if (i >= 1 && i <= long(last)) w[n++] = mag[i];
     }
-    std::nth_element(w, w + n / 2, w + n);  // the median, in place (no allocation)
-    const float med = beta * w[n / 2], p = mag[k] * mag[k];
+    float m9;
+    if (n == kHalf + 1) {
+      m9 = Median9(w);  // the usual case: a fixed sorting network
+    } else {               // near the edges: fewer neighbours
+      std::nth_element(w, w + n / 2, w + n);  // the median, in place (no allocation)
+      m9 = w[n / 2];
+    }
+    const float med = beta * m9, p = mag[k] * mag[k];
     const float m = p / (p + med * med + 1e-20f);
     out[k] = (floor + (1.0f - floor) * m) * in[k];
   }

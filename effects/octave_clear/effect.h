@@ -6,10 +6,11 @@
 //     resolution), which separates close low notes and gave the cleanest
 //     octave up of any version on your recording. The lag is still set
 //     by the hop, not the frame.
-//   - Four overlapping output frames instead of two (hop 16/32/64, lag
-//     4 hops = 8/16/32 ms on T1): frame-to-frame differences average out,
+//   - Three overlapping output frames instead of two (hop 21/43/85, lag
+//     3 hops = 8/16/32 ms on T1): frame-to-frame differences average out,
 //     which lowers the faint hiss under the octaves (15-20 dB below v9a with
-//     the longer frame).
+//     the longer frame). The first version used four; three measured the
+//     same on the recording and does 25% fewer frames (less CPU).
 //   - v8b's Signalsmith-style shifter (core/fx/ssm_shift.h).
 //   - v8c's tonal mask at full strength by default (Knob 5): pick noise
 //     and broadband junk are not octaved. The price is softer, later
@@ -17,7 +18,7 @@
 //   - v8c's fade expander.
 //
 //   in -> 8k -> low-delay STFT (2048) -> tonal mask (K5) -> Signalsmith-
-//      style shift -> 4x overlap-add -> fade expander -> 48k
+//      style shift -> 3x overlap-add -> fade expander -> 48k
 #pragma once
 #include "fx/ssm_shift.h"
 #include "fx/stft_octave.h"
@@ -33,7 +34,7 @@ struct Tag {};
 static Complex g_masked[kBins], g_spec[kBins];
 static float g_scratch[kBins];
 
-class Effect final : public OctaveShell<Effect, 16, 32, 64> {
+class Effect final : public OctaveShell<Effect, 21, 43, 85> {
  public:
   const EffectInfo& Info() const override {
     static const EffectInfo info = {
@@ -73,7 +74,7 @@ class Effect final : public OctaveShell<Effect, 16, 32, 64> {
   }
 
  private:
-  LowDelayStft<kN, Tag, 4> stft_;
+  LowDelayStft<kN, Tag, 3> stft_;
   SsmShifter<kN, Tag> shifter_;
   FadeExpander fade_;
 };

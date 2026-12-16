@@ -158,17 +158,59 @@ class RealFft {
     return (i & 1) ? -v : v;
   }
 
-  // ---- Convenience: whole transforms in one call (tests, offline use) ----
+  // ---- Whole transforms in one call ----
+  // These do not need pacing, so they use AllPasses(): the same
+  // butterflies as PassStep, with the loops arranged so the index maths
+  // and the trivial twiddles (1 and -i) of the first two passes cost
+  // nothing. About half the instructions of calling PassStep.
   void Forward(float* buf, Complex* spec) const {
     PermuteStep(buf, 0, m_);
-    for (int p = 0; p < Passes(); ++p) PassStep(buf, p, 0, m_ / 2);
+    AllPasses(buf);
     ForwardUnpackStep(buf, spec, 0, m_ + 1);
   }
   // spec -> buf; afterwards read samples with InverseSample(buf, i).
   void Inverse(const Complex* spec, float* buf) const {
     InversePackStep(spec, buf, 0, m_);
     PermuteStep(buf, 0, m_);
-    for (int p = 0; p < Passes(); ++p) PassStep(buf, p, 0, m_ / 2);
+    AllPasses(buf);
+  }
+
+  // Every butterfly pass over bit-reversed data, unpaced.
+  void AllPasses(float* buf) const {
+    // Passes 0 and 1 together (a radix-4 step): each group of 4 values
+    // combines with twiddles 1 and -i only, so no multiplies.
+    if (m_ >= 4) {
+      for (size_t g = 0; g < m_; g += 4) {
+        float* z = buf + 2 * g;
+        const float a0r = z[0] + z[2], a0i = z[1] + z[3];  // pass 0, pair (0,1)
+        const float a1r = z[0] - z[2], a1i = z[1] - z[3];
+        const float a2r = z[4] + z[6], a2i = z[5] + z[7];  // pass 0, pair (2,3)
+        const float a3r = z[4] - z[6], a3i = z[5] - z[7];
+        z[0] = a0r + a2r, z[1] = a0i + a2i;  // pass 1, twiddle 1
+        z[4] = a0r - a2r, z[5] = a0i - a2i;
+        z[2] = a1r + a3i, z[3] = a1i - a3r;  // pass 1, twiddle -i: -i(x) = (x.im, -x.re)
+        z[6] = a1r - a3i, z[7] = a1i + a3r;
+      }
+    } else {
+      for (int p = 0; p < Passes(); ++p) PassStep(buf, p, 0, m_ / 2);
+      return;
+    }
+    for (size_t p = 2; p < log2m_; ++p) {
+      const size_t half = size_t(1) << p;
+      const size_t tw_step = (kMaxN / 2) >> p;
+      for (size_t g = 0; g < m_; g += 2 * half) {
+        float* lo = buf + 2 * g;
+        float* hi = lo + 2 * half;
+        const Complex* w = twiddle_;
+        for (size_t j = 0; j < half; ++j, w += tw_step) {
+          const float xr = hi[2 * j], xi = hi[2 * j + 1];
+          const float tr = w->re * xr - w->im * xi, ti = w->re * xi + w->im * xr;
+          const float ar = lo[2 * j], ai = lo[2 * j + 1];
+          lo[2 * j] = ar + tr, lo[2 * j + 1] = ai + ti;
+          hi[2 * j] = ar - tr, hi[2 * j + 1] = ai - ti;
+        }
+      }
+    }
   }
 
  private:

@@ -30,27 +30,34 @@ class SsmShifter {
     // Only bins up to `top` carry input (the rest are zero), so the
     // per-bin analysis stops there.
     const size_t last = std::min(top + 1, kBins - 1);
-    for (size_t k = 0; k < kBins; ++k) {
-      out[k] = {};
+    // Everything below only looks at bins up to `last` (+1 for
+    // interpolation); the rest of the spectrum is silent by construction.
+    const size_t lim = std::min(last + 1, kBins - 1);
+    for (size_t k = 0; k <= lim; ++k) {
       const bool keep = k >= 1 && k <= top;
       energy_[k] = keep ? Norm2(cur[k]) : 0.0f;
       const float amp = std::sqrt(energy_[k]);
       // The input's phase as a unit arrow (interpolated between bins
       // below, which is cheaper than interpolating angles).
       unit_[k] = amp > 0.0f ? (1.0f / amp) * cur[k] : Complex{1.0f, 0.0f};
-      // Measured frequency (in bins) from the phase advance since the
-      // last frame.
-      ifreq_[k] = k <= last ? float(k) + WrapPi(Arg(MulConj(cur[k], prev[k])) - bin_adv * float(k)) /
-                                             bin_adv
-                            : float(k);
     }
-    SmoothEnergy(float(N) / float(hop));
-    const size_t n = FindPeaks();
+    for (size_t k = lim + 1; k < kBins; ++k) energy_[k] = 0.0f, unit_[k] = {1.0f, 0.0f};
+    for (size_t k = 0; k < kBins; ++k) out[k] = {};
+    // The measured frequency (an atan2 per bin) is only needed next to
+    // peaks, so it is worked out on demand (IFreqAt) instead of for every
+    // bin: this was the biggest cost of the shifter.
+    cur_ = cur;
+    prev_ = prev;
+    bin_adv_ = bin_adv;
+    last_ = last;
+    ++stamp_;
+    SmoothEnergy(float(N) / float(hop), lim);
+    const size_t n = FindPeaks(lim);
     for (int v = 0; v < kVoices; ++v) {
       const float r = kRatio[v];
       // Output bins above r x the input limit can only hold leakage.
       const size_t bmax = std::min(kBins - 1, size_t(r * float(top)) + 8);
-      MakeMap(n, r);
+      MakeMap(n, r, bmax + 1);
       Complex* s = voice_[v];
       for (size_t b = 0; b <= bmax; ++b)
         pred_energy_[b] = Lerp(energy_, map_[b]) * std::fmax(0.0f, grad_[b]);
@@ -67,7 +74,7 @@ class SsmShifter {
         for (long b = c - half; b <= c + half; ++b) {
           if (b < 0 || b > long(bmax) || pred_energy_[b] <= 0.0f || Norm2(s[b]) <= 0.0f) continue;
           const float u = map_[b];
-          const Complex t = s[b] * Polar(1.0f, bin_adv * (Lerp(ifreq_, u) + float(b) - u));
+          const Complex t = s[b] * Polar(1.0f, bin_adv * (IFreqAt(u) + float(b) - u));
           ref = ref + MulConj(t, UnitAt(u));
         }
         const float m = Norm2(ref);
@@ -110,6 +117,25 @@ class SsmShifter {
     return m > 1e-30f ? (1.0f / std::sqrt(m)) * z : unit_[i];
   }
 
+  // Measured frequency (in bins) at bin k, from the phase advance since
+  // the last frame; cached for the rest of this frame.
+  float IFreq(size_t k) {
+    if (seen_[k] != stamp_) {
+      seen_[k] = stamp_;
+      ifreq_[k] = k <= last_ ? float(k) + WrapPi(Arg(MulConj(cur_[k], prev_[k])) -
+                                                 bin_adv_ * float(k)) / bin_adv_
+                             : float(k);
+    }
+    return ifreq_[k];
+  }
+  float IFreqAt(float u) {
+    if (u < 0.0f || u >= float(kBins - 1)) return 0.0f;
+    const size_t i = size_t(u);
+    const float f = u - float(i);
+    const float a = IFreq(i);
+    return a + f * (IFreq(i + 1) - a);
+  }
+
   static float Lerp(const float* a, float u) {
     if (u < 0.0f || u >= float(kBins - 1)) return 0.0f;
     const size_t i = size_t(u);
@@ -118,26 +144,28 @@ class SsmShifter {
   }
 
   // Two passes (down then up) of a one-pole smoother across bins.
-  static void SmoothEnergy(float smoothing_bins) {
+  // Bins above `lim` have no energy, so starting the downward pass there
+  // gives the same result as starting at the top.
+  static void SmoothEnergy(float smoothing_bins, size_t lim) {
     const float slew = 1.0f / (1.0f + 0.5f * smoothing_bins);
     float e = 0.0f;
-    for (size_t b = kBins; b-- > 0;) smooth_[b] = e += (energy_[b] - e) * slew;
-    for (size_t b = 0; b < kBins; ++b) smooth_[b] = e += (smooth_[b] - e) * slew;
+    for (size_t b = lim + 1; b-- > 0;) smooth_[b] = e += (energy_[b] - e) * slew;
+    for (size_t b = 0; b <= lim; ++b) smooth_[b] = e += (smooth_[b] - e) * slew;
   }
 
   // Peaks = runs of bins above the smoothed energy; centre = the run's
   // energy-weighted average bin. Our low-delay window has high sidelobes,
   // which would make many tiny false peaks, so a run only counts if it
   // reaches 60 dB below the loudest bin (not in Signalsmith Stretch).
-  static size_t FindPeaks() {
+  static size_t FindPeaks(size_t lim) {
     float loudest = 0.0f;
-    for (size_t b = 0; b < kBins; ++b) loudest = std::fmax(loudest, energy_[b]);
+    for (size_t b = 0; b <= lim; ++b) loudest = std::fmax(loudest, energy_[b]);
     const float floor = kPeakFloor * loudest;
     size_t n = 0;
-    for (size_t b = 0; b < kBins;) {
+    for (size_t b = 0; b <= lim;) {
       if (energy_[b] > smooth_[b] && energy_[b] > 0.0f) {
         float bsum = 0.0f, esum = 0.0f, emax = 0.0f;
-        while (b < kBins && energy_[b] > smooth_[b]) {
+        while (b <= lim && energy_[b] > smooth_[b]) {
           bsum += float(b) * energy_[b];
           esum += energy_[b];
           emax = std::fmax(emax, energy_[b]);
@@ -152,21 +180,23 @@ class SsmShifter {
 
   // Output bin -> fractional input bin: r x each peak at the peaks,
   // smoothstep between them, constant offset beyond the first and last.
-  static void MakeMap(size_t n, float r) {
+  // Only output bins below `end` are filled (the voice stops at bmax).
+  static void MakeMap(size_t n, float r, size_t end) {
+    end = std::min(end, kBins);
     for (size_t p = 0; p < n; ++p) peak_out_[p] = r * peak_in_[p];
     if (n == 0) {
-      for (size_t b = 0; b < kBins; ++b) map_[b] = float(b), grad_[b] = 1.0f;
+      for (size_t b = 0; b < end; ++b) map_[b] = float(b), grad_[b] = 1.0f;
       return;
     }
     const float bottom = peak_in_[0] - peak_out_[0];
-    for (size_t b = 0; b < kBins && float(b) < peak_out_[0]; ++b)
+    for (size_t b = 0; b < end && float(b) < peak_out_[0]; ++b)
       map_[b] = float(b) + bottom, grad_[b] = 1.0f;
     for (size_t p = 1; p < n; ++p) {
       const float range = 1.0f / (peak_out_[p] - peak_out_[p - 1]);
       const float off = peak_in_[p - 1] - peak_out_[p - 1];
       const float scale = peak_in_[p] - peak_out_[p] - off;
       const size_t b0 = size_t(std::ceil(peak_out_[p - 1]));
-      const size_t b1 = std::min(kBins, size_t(std::ceil(peak_out_[p])));
+      const size_t b1 = std::min(end, size_t(std::ceil(peak_out_[p])));
       for (size_t b = b0; b < b1; ++b) {
         const float x = (float(b) - peak_out_[p - 1]) * range;
         map_[b] = float(b) + off + x * x * (3.0f - 2.0f * x) * scale;
@@ -174,7 +204,7 @@ class SsmShifter {
       }
     }
     const float last = peak_in_[n - 1] - peak_out_[n - 1];
-    for (size_t b = size_t(std::max(0.0f, peak_out_[n - 1])); b < kBins; ++b)
+    for (size_t b = size_t(std::max(0.0f, peak_out_[n - 1])); b < end; ++b)
       map_[b] = float(b) + last, grad_[b] = 1.0f;
   }
 
@@ -183,6 +213,11 @@ class SsmShifter {
   static inline Complex unit_[kBins];
   static inline float peak_in_[kBins / 2 + 1], peak_out_[kBins / 2 + 1];
   static inline Complex voice_[kVoices][kBins], ref_[kBins / 2 + 1];
+  static inline uint32_t seen_[kBins];
+  const Complex *cur_ = nullptr, *prev_ = nullptr;
+  float bin_adv_ = 1.0f;
+  size_t last_ = 0;
+  uint32_t stamp_ = 0;
 };
 
 }  // namespace fx::stft_octave
