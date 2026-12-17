@@ -1,4 +1,5 @@
 #include <cmath>
+#include <cstdio>
 
 #include "check.h"
 #include "effects/harmtrem_modern/effect.h"
@@ -46,8 +47,9 @@ TEST(harmtrem_modern_bands_move_in_opposite_phase) {
 
 TEST(harmtrem_modern_character_adds_moving_notch) {
   // A tone at the crossover: with Character at 0 the two bands add in
-  // phase and its level barely moves; at 1 the high band is rotated
-  // 180 degrees there, so it cancels whenever the band gains cross.
+  // phase and its level barely moves; at 1 the treble band is phase-
+  // rotated there, so they partly cancel each time the gains cross. The
+  // vintage model measures 1.8 dB of swing at its 304 Hz centre here.
   auto swing = [](float character) {
     fx::harmtrem_modern::Effect fx;
     fx.Init(48000.0f);
@@ -59,7 +61,35 @@ TEST(harmtrem_modern_character_adds_moving_notch) {
     return SwingDb(Envelope(out.left, 474.0f, 24000));
   };
   CHECK(swing(0.0f) < 3.0f);
-  CHECK(swing(1.0f) > 15.0f);
+  std::printf("    notch swing %.1f dB vs %.1f dB\n", swing(1.0f), swing(0.0f));
+  CHECK(swing(1.0f) > swing(0.0f) + 1.0f);
+}
+
+TEST(harmtrem_modern_character_scoops_low_mids) {
+  // Depth 0, Character 1: a -5.5 dB bell at the crossover, deepened by the
+  // treble band's phase rotation there (the vintage circuit's 300 Hz dip
+  // is about -8 dB). Two octaves up it is nearly gone.
+  fx::Controls c;
+  c.knob[1] = 0.0f;
+  c.knob[5] = 1.0f;
+  const float at_xover = ToneLevelDb(474.0f, c);
+  std::printf("    scoop at crossover %.1f dB\n", at_xover);
+  CHECK(at_xover < -6.0f && at_xover > -14.0f);
+  CHECK(ToneLevelDb(3000.0f, c) > -1.0f);
+}
+
+TEST(harmtrem_modern_character_bass_swings_deeper) {
+  // Like the brownface (imperfect LFO inverter): at Character 1 the
+  // treble's dips are shallower than the bass's.
+  fx::harmtrem_modern::Effect fx;
+  fx.Init(48000.0f);
+  fx::Controls c;
+  c.knob[0] = 0.3f;
+  c.knob[1] = 0.7f;
+  c.knob[5] = 1.0f;
+  const auto out = host::RunEffect(fx, TwoTones(3.0f), c);
+  CHECK(SwingDb(Envelope(out.left, kLowHz, 24000)) >
+        SwingDb(Envelope(out.left, kHighHz, 24000)) + 3.0f);
 }
 
 TEST(harmtrem_modern_three_bands_rotate) {

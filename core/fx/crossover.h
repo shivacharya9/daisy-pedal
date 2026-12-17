@@ -60,6 +60,19 @@ struct LR4 {
   }
 };
 
+// Peaking EQ (Cookbook "peakingEQ"): a bell of `db` at `hz`; lower Q is
+// wider. Float maths, like the rest of this file.
+inline void SetPeak(Biquad& q, float hz, float db, float Q, float sr) {
+  const float a = std::pow(10.0f, db / 40.0f), w = kTwoPi * hz / sr;
+  const float c = std::cos(w), al = std::sin(w) / (2.0f * Q);
+  const float inv = 1.0f / (1.0f + al / a);
+  q.b0 = (1.0f + al * a) * inv;
+  q.b1 = -2.0f * c * inv;
+  q.b2 = (1.0f - al * a) * inv;
+  q.a1 = -2.0f * c * inv;
+  q.a2 = (1.0f - al / a) * inv;
+}
+
 // The allpass that LR4's low + high adds up to. Putting it on a band that
 // skips a split keeps that band in phase with the ones that went through
 // it (needed for 3 bands: see harmtrem_modern).
