@@ -8,7 +8,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
+#include <vector>
 
 #include "check.h"
 #include "registry.h"
@@ -62,13 +64,27 @@ void ForEachCorner(const fx::EffectInfo& info, Fn fn) {
 
 std::string Name(const host::RegisteredEffect& e) { return e.name + ": "; }
 
+// The effects to check: all of them, or only those named in the FX_ONLY
+// environment variable (comma-separated), e.g.
+//   FX_ONLY=octave_organ ./build/fxtests all_effects
+// The full run takes minutes now that there are many octave effects.
+std::vector<host::RegisteredEffect> Effects() {
+  const char* only = std::getenv("FX_ONLY");
+  std::vector<host::RegisteredEffect> out;
+  for (const auto& e : host::AllEffects()) {
+    if (!only || ("," + std::string(only) + ",").find("," + e.name + ",") != std::string::npos)
+      out.push_back(e);
+  }
+  return out;
+}
+
 }  // namespace
 
 // The codec clips at 1.0 (0 dBFS). With a hot guitar-level input (peak 0.5,
 // about -6 dBFS) no combination of settings may exceed that.
 TEST(all_effects_stay_below_full_scale) {
   const host::Audio in = host::Pluck(0.5f);
-  for (const auto& e : host::AllEffects()) {
+  for (const auto& e : Effects()) {
     ForEachCorner(e.make()->Info(), [&](const fx::Controls& c, const std::string& d) {
       auto fx = e.make();
       fx->Init(kSr);
@@ -81,7 +97,7 @@ TEST(all_effects_stay_below_full_scale) {
 // Random knob/toggle/footswitch changes every block, on noise and on a
 // pluck: the output must never contain NaN or infinity.
 TEST(all_effects_survive_random_control_changes) {
-  for (const auto& e : host::AllEffects()) {
+  for (const auto& e : Effects()) {
     for (const host::Audio& in : {host::Pluck(0.9f), host::Noise(0.9f, 3.0f)}) {
       auto fx = e.make();
       fx->Init(kSr);
@@ -101,7 +117,7 @@ TEST(all_effects_survive_random_control_changes) {
 // decay back to silence (no stuck feedback, no DC offset) within its
 // declared tail time. Also checks for denormal numbers.
 TEST(all_effects_return_to_silence) {
-  for (const auto& e : host::AllEffects()) {
+  for (const auto& e : Effects()) {
     auto fx = e.make();
     const auto& info = fx->Info();
     fx->Init(kSr);
@@ -143,7 +159,7 @@ TEST(all_effects_have_click_free_knobs) {
                                  std::fabs(a.right[i] - a.right[i - 1])));
     return m;
   };
-  for (const auto& e : host::AllEffects()) {
+  for (const auto& e : Effects()) {
     const auto& info = e.make()->Info();
     for (int k = 0; k < fx::kNumKnobs; ++k) {
       if (!info.knobs[k]) continue;
@@ -175,7 +191,7 @@ TEST(all_effects_have_click_free_knobs) {
 TEST(all_effects_cpu_cost_report) {
   const host::Audio in = host::Noise(0.5f, 10.0f);
   std::printf("    %-14s %10s\n", "effect", "ns/sample");
-  for (const auto& e : host::AllEffects()) {
+  for (const auto& e : Effects()) {
     auto fx = e.make();
     fx->Init(kSr);
     const auto t0 = std::chrono::steady_clock::now();
