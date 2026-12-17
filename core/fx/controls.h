@@ -19,7 +19,8 @@ struct Controls {
   float knob[kNumKnobs] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
   Toggle toggle[kNumToggles] = {Toggle::Up, Toggle::Up, Toggle::Up};
   // Footswitch 1 belongs to the effect (tap tempo, hold, etc.).
-  // Footswitch 2 is reserved by the framework for bypass.
+  // Footswitch 2 is never passed to effects: the pedal reserves it for
+  // switching effects (tap) and bypass (hold).
   bool fs1_pressed = false;  // true for exactly one block when pressed
   bool fs1_held = false;     // true while held down
 };

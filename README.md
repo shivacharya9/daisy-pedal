@@ -51,8 +51,10 @@ make flash EFFECT=delay         # pedal in DFU mode: hold both footswitches 2 s
 make flash-log EFFECT=delay     # prints CPU load over USB serial
 ```
 
-On the pedal: footswitch 2 = bypass (LED 2 on = effect on), footswitch 1
-belongs to the effect, both held for 2 s = reboot into flash mode.
+On the pedal: footswitch 2 is reserved for switching effects (tap = next
+effect, once the pedal holds several; hold 0.5 s = bypass, LED 2 on =
+effect on), footswitch 1 belongs to the effect, both held for 2 s =
+reboot into flash mode.
 
 The `.bin` files also work with the browser-based
 [Hothouse Flasher](https://clevelandmusicco.github.io/HothouseFlasher/) and

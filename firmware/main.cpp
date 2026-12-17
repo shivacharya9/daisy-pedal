@@ -5,7 +5,10 @@
 //
 // What this file does, so effects don't have to:
 //   - reads the 6 knobs, 3 toggles and footswitch 1 into fx::Controls
-//   - footswitch 2 toggles bypass (click-free crossfade), LED 2 shows on/off
+//   - footswitch 2 belongs to the PEDAL, not the effect: it is reserved
+//     for switching between effects once the pedal is a multi-effect.
+//     Tap = next effect (does nothing yet: a build holds one effect).
+//     Hold 0.5 s = bypass on/off (click-free crossfade); LED 2 shows on/off
 //   - LED 1 lights while footswitch 1 is held
 //   - holding BOTH footswitches for 2 s reboots into flash (DFU) mode
 //   - measures CPU load; build with LOG=1 to print it over USB serial
@@ -78,13 +81,34 @@ fx::Controls ReadControls() {
   return c;
 }
 
+// Footswitch 2: tap = next effect (reserved), hold = bypass. The hold
+// acts as soon as it passes kBypassHoldMs, so you don't have to guess when
+// to let go; the tap acts on release, since only then do we know it
+// wasn't a hold. Neither fires while footswitch 1 is also down, so the
+// two-footswitch DFU gesture doesn't toggle anything on its way.
+constexpr float kBypassHoldMs = 500.0f;
+void NextEffect() {
+  // Reserved for the multi-effect build: cycle to the next effect here.
+}
+void HandleFootswitch2() {
+  static bool hold_used = false;
+  const daisy::Switch& fs1 = hw.switches[Hothouse::FOOTSWITCH_1];
+  const daisy::Switch& fs2 = hw.switches[Hothouse::FOOTSWITCH_2];
+  if (fs2.RisingEdge()) hold_used = fs1.Pressed();
+  if (fs1.Pressed()) hold_used = true;
+  if (fs2.Pressed() && !hold_used && fs2.TimeHeldMs() >= kBypassHoldMs) {
+    bypass.Set(!bypass.Bypassed());
+    hold_used = true;
+  }
+  if (fs2.FallingEdge() && !hold_used) NextEffect();
+}
+
 void AudioCallback(AudioHandle::InputBuffer in, AudioHandle::OutputBuffer out,
                    size_t size) {
   cpu.OnBlockStart();
   hw.ProcessAllControls();
 
-  if (hw.switches[Hothouse::FOOTSWITCH_2].RisingEdge())
-    bypass.Set(!bypass.Bypassed());
+  HandleFootswitch2();
 
   const fx::Controls c = ReadControls();
   const float* in_r = FX_STEREO_IN ? in[1] : in[0];
