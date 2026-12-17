@@ -566,7 +566,7 @@ class Effect final : public EffectBase {
     a.gain += (target < a.gain ? kCompAtk : kCompRel) * (target - a.gain);
     float y = kCompMakeup * a.gain * s;
     const float z = (y + kTubeBias) / kTubeScale;
-    y = kTubeScale * (FastTanh(z) - kTubeBiasTanh) / kTubeSlope;
+    y = kTubeScale * (FastTanh(z) - FastTanh(kTubeBias / kTubeScale)) / kTubeSlope;
     a.dc += kDcA * (y - a.dc);
     return y - a.dc;
   }
@@ -579,7 +579,7 @@ class Effect final : public EffectBase {
   static constexpr float kEnvA = 0.0606f, kLagA = 0.00623f, kGainA = 0.0308f;
   static constexpr float kCompThr = 0.06f, kCompMakeup = 1.4f, kCompAtk = 0.0247f, kCompRel = 0.00104f;
   static constexpr float kTubeScale = 0.25f, kTubeBias = 0.05f, kDcA = 0.0078f;
-  static constexpr float kTubeBiasTanh = 0.19738f, kTubeSlope = 0.96104f;
+  static constexpr float kTubeSlope = 0.96104f;  // 1 - tanh(0.2)^2
 
   float sr_ = 48000.0f, fs_ = 8000.0f;
   Resample6 rs_;

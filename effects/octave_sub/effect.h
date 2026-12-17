@@ -468,7 +468,7 @@ class Effect final : public EffectBase {
     // make even harmonics, then the bias's offset removed. Scaled for unit
     // gain at small levels: drive 1/kTubeScale = the knee.
     const float z = (y + kTubeBias) / kTubeScale;
-    y = kTubeScale * (FastTanh(z) - kTubeBiasTanh) / kTubeSlope;
+    y = kTubeScale * (FastTanh(z) - FastTanh(kTubeBias / kTubeScale)) / kTubeSlope;
     // The asymmetry leaves a little DC: a 10 Hz high-pass removes it.
     tube_dc_ += kDcA * (y - tube_dc_);
     y -= tube_dc_;
@@ -495,8 +495,9 @@ class Effect final : public EffectBase {
   static constexpr float kTubeScale = 0.25f;   // where it starts to bend
   static constexpr float kTubeBias = 0.05f;    // asymmetry
   static constexpr float kDcA = 0.0078f;       // 10 Hz
-  // tanh(bias / scale) and its slope there, for unit small-signal gain.
-  static constexpr float kTubeBiasTanh = 0.19738f;  // tanh(0.2)
+  // The slope of tanh at bias / scale = 0.2, for unit small-signal gain.
+  // (The offset subtracted is FastTanh(0.2) itself, not the true tanh: the
+  // approximation differs by ~1e-4, which left a small DC step at start.)
   static constexpr float kTubeSlope = 0.96104f;     // 1 - tanh(0.2)^2
 
   struct Env {
