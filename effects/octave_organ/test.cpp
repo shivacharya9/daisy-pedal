@@ -146,3 +146,14 @@ TEST(octave_organ_two_up_range) {
   }
   CHECK_MSG(lv[1] < 0.1f * lv[0], std::to_string(lv[1]) + " vs " + std::to_string(lv[0]));
 }
+
+// FastRsqrt (core/fx/dsp.h), used for every band's 1/|y| and half angle:
+// within 1e-5 of 1/sqrt(x) across the range the bands use.
+TEST(octave_organ_fast_rsqrt_is_accurate) {
+  float worst = 0.0f;
+  for (float x = 1e-24f; x < 1e6f; x *= 1.37f) {
+    const float exact = 1.0f / std::sqrt(x);
+    worst = std::fmax(worst, std::fabs(fx::FastRsqrt(x) / exact - 1.0f));
+  }
+  CHECK_MSG(worst < 1e-5f, "relative error " + std::to_string(worst));
+}

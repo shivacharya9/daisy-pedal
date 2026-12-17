@@ -3,6 +3,7 @@
 #pragma once
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 
 namespace fx {
 
@@ -29,6 +30,27 @@ inline float MapExp(float knob, float lo, float hi) {
 // Decibel range mapped to a linear gain.
 inline float MapDb(float knob, float lo_db, float hi_db) {
   return DbToGain(MapLin(knob, lo_db, hi_db));
+}
+
+// ---- Fast square roots ----------------------------------------------------
+// 1 / sqrt(x) for a normal float x > 0, without the FPU's square root or
+// divide. On the Cortex-M7 each of those takes 14 cycles and stalls the
+// FPU, so 1 / std::sqrt(x) costs ~28 cycles; this costs ~8.
+// How: a float's bits are roughly a scaled log2 of its value, so shifting
+// the bits right halves the log (a square root) and subtracting from a
+// magic constant negates it (a reciprocal): a first guess within ~3.4%.
+// Two Newton steps, y *= 1.5 - 0.5 x y^2, square the error each time:
+// relative error < 5e-6 (-106 dB), below what a 24-bit codec resolves.
+inline float FastRsqrt(float x) {
+  uint32_t i;
+  std::memcpy(&i, &x, sizeof i);  // compiles to one register move
+  i = 0x5f375a86u - (i >> 1);
+  float y;
+  std::memcpy(&y, &i, sizeof y);
+  const float h = 0.5f * x;
+  y *= 1.5f - h * y * y;
+  y *= 1.5f - h * y * y;
+  return y;
 }
 
 // ---- Saturation ---------------------------------------------------------

@@ -392,13 +392,18 @@ class Effect final : public EffectBase {
     }
   };
 
-  // Square root of v with the angle halved into (-pi/2, pi/2]: cos and sin
-  // of half the angle from the half-angle formulas, no trig.
+  // Square root of v with the angle halved into (-pi/2, pi/2], times |v|
+  // (so |result| = |v|). With u = v / |v| on the unit circle, 1 + u points
+  // exactly halfway between 1 and u (the diagonal of a rhombus), so the
+  // half-angle arrow is (1 + u) / |1 + u|: one fast reciprocal square
+  // root, where v14 used two exact square roots. Its real part is >= 0
+  // and its imaginary part has v's sign, the same branch as before; at
+  // u = -1 exactly (1 + u = 0) it takes +i, as v14 did.
   static Complex HalfAngle(Complex v, float inv_mag) {
-    const float x = 0.5f * v.re * inv_mag;  // cos(angle) / 2
-    const float c = std::sqrt(std::fmax(0.5f + x, 0.0f));
-    const float d = (v.im < 0.0f ? -1.0f : 1.0f) * std::sqrt(std::fmax(0.5f - x, 0.0f));
-    return {v.re * c + v.im * d, v.im * c - v.re * d};  // v * conj(half)
+    const Complex w{1.0f + v.re * inv_mag, v.im * inv_mag};
+    const float n2 = Norm2(w);
+    const Complex half = n2 > 1e-12f ? FastRsqrt(n2) * w : Complex{0.0f, v.im < 0.0f ? -1.0f : 1.0f};
+    return {v.re * half.re + v.im * half.im, v.im * half.re - v.re * half.im};  // v * conj(half)
   }
 
   // One band's octave-down voices (see octave_sub for [2] and [3]).
@@ -442,7 +447,7 @@ class Effect final : public EffectBase {
       const Band& b = main_[n];
       const float m2 = Norm2(b.y);
       if (m2 < 1e-24f) continue;
-      const float inv = 1.0f / std::sqrt(m2);
+      const float inv = FastRsqrt(m2);  // 1 / |y|
       up += (b.y.re * b.y.re - b.y.im * b.y.im) * inv;
       if (!want_up2_ || n >= up2_count_) continue;
       const Complex y2 = b.y * b.y, y4 = y2 * y2;
@@ -468,7 +473,7 @@ class Effect final : public EffectBase {
         v.level -= kLevelA * v.level;
         continue;
       }
-      const float inv = 1.0f / std::sqrt(m2);
+      const float inv = FastRsqrt(m2);  // 1 / |y|
       v.mag = m2 * inv;
       v.level += kLevelA * (v.mag - v.level);
       v.turn = v.turn + kTurnA * (Conj(prev) * y - v.turn);
