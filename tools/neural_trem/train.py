@@ -17,7 +17,8 @@ the signal. A second ESR on first-differenced audio (a crude "pre-emphasis"
 high-pass) makes the treble band count as much as the bass, which
 dominates the raw energy.
 
-Usage:  python3 train.py train.f32 test.f32 H out_weights.h
+Usage:  NT=4 python3 train.py train.f32 test.f32 H out_weights.h [steps]
+        (NT = CPU threads; 3000 steps take ~40 min on 4 cores)
 """
 import sys, time, math
 import numpy as np

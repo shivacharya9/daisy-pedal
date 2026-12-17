@@ -100,6 +100,10 @@ struct BandSplit {
   void Process(float x, float& low, float& high) {
     low = lp.Process(x);
     high = x - hp_lp.Process(x);
+    // After the input stops, the filter memories decay forever towards
+    // zero and end up as "denormal" floats (very slow on desktop CPUs).
+    lp.z = FlushDenormal(lp.z);
+    hp_lp.z = FlushDenormal(hp_lp.z);
   }
 };
 

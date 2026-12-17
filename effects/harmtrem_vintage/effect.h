@@ -99,7 +99,7 @@ class Effect final : public EffectBase {
       xover_.Next();
       const float intensity = intensity_.Next();
       const float bias = bias_.Next();
-      const float level = level_.Next() * kMakeup;
+      const float level = level_.Next() * kMakeup;  // applied before the limiter
       phase_ += rate_hz_.Next() / sr_;
       if (phase_ >= 1.0f) phase_ -= 1.0f;
 
@@ -111,8 +111,8 @@ class Effect final : public EffectBase {
 
       float pr = phase_ + stereo_offset_;
       if (pr >= 1.0f) pr -= 1.0f;
-      out_l[i] = level * Channel(split_l_, in_l[i], Lfo(phase_), swing, drive);
-      out_r[i] = level * Channel(split_r_, in_r[i], Lfo(pr), swing, drive);
+      out_l[i] = Channel(split_l_, in_l[i], Lfo(phase_), swing, drive, level);
+      out_r[i] = Channel(split_r_, in_r[i], Lfo(pr), swing, drive, level);
     }
   }
 
@@ -122,13 +122,13 @@ class Effect final : public EffectBase {
   static constexpr float kMakeup = 1.8f;
 
   float Channel(brownface::BandSplit& split, float x, float lfo, float swing,
-                float drive) {
+                float drive, float level) {
     float low, high;
     split.Process(x, low, high);
     const brownface::Gains g = brownface::BandGains(lfo, swing);
     const float lo = listen_ == Toggle::Down ? 0.0f : brownface::Tube(g.low * low, drive);
     const float hi = listen_ == Toggle::Middle ? 0.0f : brownface::Tube(g.high * high, drive);
-    return SoftLimit(lo + hi);
+    return SoftLimit(level * (lo + hi));
   }
 
   float Lfo(float phase) const {
