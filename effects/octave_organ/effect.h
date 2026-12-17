@@ -71,6 +71,10 @@
 
 #include "fx/dsp.h"
 #include "fx/effect.h"
+#include "fx/aging.h"
+#include "fx/biquad.h"
+#include "fx/doubler.h"
+#include "fx/leslie.h"
 #include "fx/fft.h"  // fx::Complex
 #include "fx/resample6.h"
 #include "fx/smooth.h"
@@ -87,87 +91,6 @@ constexpr float kFineDensity = 1.5f;
 // Two octaves up, Toggle 3: highest input band and the low-pass weight.
 constexpr float kUp2TopHz[3] = {875.0f, 600.0f, 400.0f};
 constexpr float kUp2LowPassHz[3] = {700.0f, 480.0f, 320.0f};
-
-// One Audio EQ Cookbook biquad.
-struct Biquad {
-  float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
-  enum Type { kPeak, kHighPass, kLowPass, kLowShelf, kHighShelf };
-  void Set(Type t, double f0, double db, double q, double fs) {
-    const double pi = 3.14159265358979323846;
-    const double a = std::pow(10.0, db / 40.0), w = 2 * pi * f0 / fs;
-    const double c = std::cos(w), s = std::sin(w), al = s / (2 * q);
-    double B0 = 1, B1 = 0, B2 = 0, A0 = 1, A1 = 0, A2 = 0;
-    switch (t) {
-      case kPeak:
-        B0 = 1 + al * a, B1 = -2 * c, B2 = 1 - al * a, A0 = 1 + al / a, A1 = -2 * c, A2 = 1 - al / a;
-        break;
-      case kHighPass:
-        B0 = (1 + c) / 2, B1 = -(1 + c), B2 = (1 + c) / 2, A0 = 1 + al, A1 = -2 * c, A2 = 1 - al;
-        break;
-      case kLowPass:
-        B0 = (1 - c) / 2, B1 = 1 - c, B2 = (1 - c) / 2, A0 = 1 + al, A1 = -2 * c, A2 = 1 - al;
-        break;
-      case kLowShelf:
-      case kHighShelf: {
-        const double sg = t == kHighShelf ? 1.0 : -1.0, beta = 2 * std::sqrt(a) * al;
-        B0 = a * ((a + 1) + sg * (a - 1) * c + beta);
-        B1 = -sg * 2 * a * ((a - 1) + sg * (a + 1) * c);
-        B2 = a * ((a + 1) + sg * (a - 1) * c - beta);
-        A0 = (a + 1) - sg * (a - 1) * c + beta;
-        A1 = sg * 2 * ((a - 1) - sg * (a + 1) * c);
-        A2 = (a + 1) - sg * (a - 1) * c - beta;
-        break;
-      }
-    }
-    b0 = float(B0 / A0), b1 = float(B1 / A0), b2 = float(B2 / A0);
-    a1 = float(A1 / A0), a2 = float(A2 / A0);
-  }
-  float Process(float x) {
-    const float y = b0 * x + z1;
-    z1 = b1 * x - a1 * y + z2;
-    z2 = b2 * x - a2 * y;
-    return FlushDenormal(y);
-  }
-  double MagDb(double f, double fs) const {
-    const double w = 2 * 3.14159265358979323846 * f / fs;
-    const double c1 = std::cos(w), s1 = -std::sin(w), c2 = std::cos(2 * w), s2 = -std::sin(2 * w);
-    const double nr = b0 + b1 * c1 + b2 * c2, ni = b1 * s1 + b2 * s2;
-    const double dr = 1 + a1 * c1 + a2 * c2, di = a1 * s1 + a2 * s2;
-    return 10 * std::log10((nr * nr + ni * ni) / (dr * dr + di * di));
-  }
-};
-
-// A cascade of up to 8 biquads, described by a table.
-struct EqStage {
-  Biquad::Type type;
-  float hz, db, q;
-};
-class EqChain {
- public:
-  void Set(const EqStage* stages, int n, float fs, float gain_db = 0.0f) {
-    n_ = n;
-    gain_ = DbToGain(gain_db);
-    for (int i = 0; i < n; ++i) s_[i].Set(stages[i].type, stages[i].hz, stages[i].db, stages[i].q, fs);
-    fs_ = fs;
-  }
-  void Reset() {
-    for (auto& s : s_) s.z1 = s.z2 = 0.0f;
-  }
-  float Process(float x) {
-    for (int i = 0; i < n_; ++i) x = s_[i].Process(x);
-    return gain_ * x;
-  }
-  double MagDb(double f) const {
-    double m = 20 * std::log10(gain_);
-    for (int i = 0; i < n_; ++i) m += s_[i].MagDb(f, fs_);
-    return m;
-  }
-
- private:
-  Biquad s_[8];
-  int n_ = 0;
-  float fs_ = 8000.0f, gain_ = 1.0f;
-};
 
 // Toggle 2 up: v13C's sub EQ as heard (v12 bass voicing + half of the
 // Terrarium shelves, which applied to everything in v13 on Toggle 1 middle).
@@ -208,15 +131,15 @@ class Effect final : public EffectBase {
   const EffectInfo& Info() const override {
     static const EffectInfo info = {
         "octave_organ",
-        "Polyphonic octaves: v13C sub with organ-matched EQ, plus two octaves up and down (v14).",
-        {"Dry level (0 to 200%, unity at noon)", "Octave down level (unity at noon)",
+        "Polyphonic octaves (v15 sub, two up and two down) with Leslie / doubling chorus and aging (v16).",
+        {"Octave down level (0 to 200%, unity at noon)", "Dry level (0 to 200%, unity at noon)",
          "Octave up level (unity at noon)", "Two octaves down level (unity at noon)",
-         "Two octaves up level (unity at noon)",
-         "Sub high-pass: 0 = off, 1 = 250 Hz (by band frequency)"},
-        {"Up EQ (octave up, two up): up=Terrarium (-11 dB highs, +5 dB lows) mid=half down=flat",
-         "Sub EQ: up=v13C as heard mid=organ match, post-octave only down=organ match, pre + post",
-         "Two up input range: up=to 875 Hz (bright) mid=to 600 Hz down=to 400 Hz (darkest)"},
-        nullptr,
+         "Toggle 1 effect intensity (Leslie depth / doubling amount)",
+         "Two octaves up level (unity at noon)"},
+        {"Effect: up=Leslie mid=none down=doubling chorus",
+         "Aging: up=vintage EQ (band-pass) mid=normal down=mild hiss",
+         "Sub EQ: up=v13C as heard mid=organ match, post-octave only down=organ match, pre + post"},
+        "Leslie speed: press to switch fast (tremolo) / slow (chorale)",
         0.3f,
     };
     return info;
@@ -264,26 +187,48 @@ class Effect final : public EffectBase {
     env_ = {};
     amp_[0] = amp_[1] = {};
     tick_ = 0;
+    leslie_.Init(sr_);
+    doubler_.Init(sr_);
+    aging_.Init(sr_);
+    leslie_mix_.Init(sr_, 30.0f, 0.0f);
+    doubler_mix_.Init(sr_, 30.0f, 0.0f);
     first_controls_ = true;
   }
 
   void SetControls(const Controls& c) override {
-    dry_.SetTarget(2.0f * c.knob[0]);
-    for (int i = 0; i < 4; ++i) level_[i].SetTarget(2.0f * c.knob[i + 1]);  // down, up, down2, up2
-    high_pass_.SetTarget(c.knob[5]);
-    const int up_eq = int(c.toggle[0]);
-    if (up_eq != up_eq_mode_) {
-      // Toggle 1: the Terrarium's octave EQ, on the up voices only (the
-      // subs have their own, Toggle 2). EQ changes are instant; the
-      // shelves are gentle, so a flip makes at most a soft thump.
-      up_eq_mode_ = up_eq;
-      static constexpr float kScale[3] = {1.0f, 0.5f, 0.0f};
-      const EqStage up[] = {{Biquad::kHighShelf, 140.0f, -11.0f * kScale[up_eq], 0.7071f},
-                            {Biquad::kLowShelf, 160.0f, 5.0f * kScale[up_eq], 0.7071f}};
+    // v16 panel: K1 down, K2 dry, K3 up, K4 two down, K5 Toggle 1 effect
+    // intensity, K6 two up.
+    level_[0].SetTarget(2.0f * c.knob[0]);  // octave down
+    dry_.SetTarget(2.0f * c.knob[1]);
+    level_[1].SetTarget(2.0f * c.knob[2]);  // octave up
+    level_[2].SetTarget(2.0f * c.knob[3]);  // two down
+    level_[3].SetTarget(2.0f * c.knob[5]);  // two up
+    leslie_.SetIntensity(c.knob[4]);
+    doubler_.SetIntensity(c.knob[4]);
+    // Fixed since v16 (they lost their controls): sub high-pass at 125 Hz
+    // (v15's noon), half Terrarium shelves on the up voices (v15's middle),
+    // two-up input to 600 Hz (v15's middle).
+    high_pass_.SetTarget(0.5f);
+    if (up_eq_mode_ < 0) {
+      // The Terrarium's octave EQ at half strength, on the up voices only.
+      up_eq_mode_ = 1;
+      const EqStage up[] = {{Biquad::kHighShelf, 140.0f, -5.5f, 0.7071f},
+                            {Biquad::kLowShelf, 160.0f, 2.5f, 0.7071f}};
       up_eq_.Set(up, 2, fs_);
       up2_eq_.Set(up, 2, fs_);
     }
-    const int sub_eq = int(c.toggle[1]);
+    if (up2_mode_ < 0) {
+      // Two octaves up: the Terrarium bands up to the top frequency, with
+      // a 24 dB/octave-like low-pass weight.
+      up2_mode_ = kUp2Range;
+      up2_count_ = 0;
+      while (up2_count_ < kMainBands && MainHz(up2_count_) <= kUp2TopHz[kUp2Range]) {
+        up2_weight_[up2_count_] = SubBandWeight(MainHz(up2_count_), 0.0f, kUp2LowPassHz[kUp2Range]);
+        ++up2_count_;
+      }
+    }
+    // Toggle 3: sub EQ (was Toggle 2 in v14/v15).
+    const int sub_eq = int(c.toggle[2]);
     if (sub_eq != sub_eq_mode_) {
       sub_eq_mode_ = sub_eq;
       sub_eq_.Reset();
@@ -294,27 +239,35 @@ class Effect final : public EffectBase {
       else
         sub_eq_.Set(kOrganPrePost, int(sizeof(kOrganPrePost) / sizeof(EqStage)), fs_, kOrganPrePostGainDb);
     }
-    const int up2 = int(c.toggle[2]);
-    if (up2 != up2_mode_) {
-      // Two octaves up: the Terrarium bands up to the top frequency, with
-      // a 24 dB/octave-like low-pass weight. (A switch can click softly.)
-      up2_mode_ = up2;
-      up2_count_ = 0;
-      while (up2_count_ < kMainBands && MainHz(up2_count_) <= kUp2TopHz[up2]) {
-        up2_weight_[up2_count_] = SubBandWeight(MainHz(up2_count_), 0.0f, kUp2LowPassHz[up2]);
-        ++up2_count_;
-      }
-    }
+    // Toggle 1: up = Leslie, middle = none, down = doubling chorus. Each
+    // fades in or out over ~30 ms, so flipping the switch doesn't click.
+    const Toggle t1 = c.toggle[0];
+    // An effect that has fully faded out stops running (saving CPU); its
+    // delay lines then hold old audio, so empty them before it returns.
+    if (t1 == Toggle::Up && leslie_mix_.Value() == 0.0f) leslie_.Clear();
+    if (t1 == Toggle::Down && doubler_mix_.Value() == 0.0f) doubler_.Clear();
+    leslie_mix_.SetTarget(t1 == Toggle::Up ? 1.0f : 0.0f);
+    doubler_mix_.SetTarget(t1 == Toggle::Down ? 1.0f : 0.0f);
+    // Footswitch 1: Leslie speed, fast (tremolo) <-> slow (chorale).
+    if (c.fs1_pressed) leslie_.SetFast(!leslie_.Fast());
+    // Toggle 2: up = vintage EQ, middle = normal, down = hiss.
+    aging_.SetMode(int(c.toggle[1]));
     if (first_controls_) {
       first_controls_ = false;
       dry_.Snap(dry_.Target());
       for (auto& l : level_) l.Snap(l.Target());
       high_pass_.Snap(high_pass_.Target());
+      leslie_mix_.Snap(leslie_mix_.Target());
+      doubler_mix_.Snap(doubler_mix_.Target());
+      leslie_.SnapIntensity();
+      doubler_.SnapIntensity();
+      aging_.Snap();
     }
   }
 
   void Process(const float* in_l, const float* in_r, float* out_l, float* out_r,
                size_t n) override {
+    leslie_.BeginBlock(n);
     for (size_t i = 0; i < n; ++i) {
       const float x = 0.5f * (in_l[i] + in_r[i]);
       // Read the wide interpolator's slot for this sample before a new
@@ -329,9 +282,44 @@ class Effect final : public EffectBase {
       }
       const float wet = rs_.Output() + up2;
       const float dry = dry_.Next();
-      out_l[i] = SoftLimit(dry * in_l[i] + wet);
-      out_r[i] = SoftLimit(dry * in_r[i] + wet);
+      float l = dry * in_l[i] + wet, r = dry * in_r[i] + wet;
+      // Toggle 1 effect, on the whole mix (dry and octaves together, as if
+      // the pedal fed a Leslie cabinet or a doubling chorus).
+      const float lm = Fade(leslie_mix_), dm = Fade(doubler_mix_);
+      if (lm > 0.0f || dm > 0.0f) {
+        const float m = 0.5f * (l + r);
+        float el = 0.0f, er = 0.0f;
+        if (lm > 0.0f) {
+          float a, b;
+          leslie_.Process(m, a, b);
+          el += lm * (a - l);
+          er += lm * (b - r);
+        }
+        if (dm > 0.0f) {
+          float a, b;
+          doubler_.Process(m, a, b);
+          el += dm * (a - l);
+          er += dm * (b - r);
+        }
+        l += el;
+        r += er;
+      }
+      // Toggle 2: aging, last, as if the whole rig was recorded long ago.
+      aging_.Process(l, r);
+      out_l[i] = SoftLimit(l);
+      out_r[i] = SoftLimit(r);
     }
+  }
+
+  // A fade's next value, finishing at exactly 0 so the faded-out effect
+  // can stop running.
+  static float Fade(Smoothed& s) {
+    const float v = s.Next();
+    if (s.Target() == 0.0f && v < 1e-4f) {
+      s.Snap(0.0f);
+      return 0.0f;
+    }
+    return v;
   }
 
   static float MainHz(int n) { return 480.0f * std::pow(2.0f, 0.027f * float(n)) - 420.0f; }
@@ -643,6 +631,12 @@ class Effect final : public EffectBase {
   float weights_hp_ = -1.0f;
   unsigned weight_tick_ = 0, tick_ = 0;
   bool first_controls_ = true;
+  // v16 effects stage.
+  Leslie leslie_;
+  Doubler doubler_;
+  Aging aging_;
+  Smoothed leslie_mix_, doubler_mix_;
+  static constexpr int kUp2Range = 1;  // 600 Hz, fixed since v16
 };
 
 }  // namespace fx::octave_organ

@@ -1,36 +1,64 @@
 # octave_organ
 
-**What it does:** polyphonic octaves with four octave voices: one and two
-octaves down, and one and two octaves up. This is **versions 14 and 15**
-of the poly-octave comparison (v15 = the same controls with the tube
-replaced by per-band harmonics; see "Less crinkle" below). It is built on v13C
-([octave_sub](../octave_sub/README.md) with Toggle 3 down), which Shiv
-picked as the best sub. On top of that it has:
+**What it does:** polyphonic octaves with four octave voices (one and two
+octaves down, one and two up), followed by a Leslie or doubling chorus
+and an "aging" stage. This is **versions 14-16** of the poly-octave
+comparison:
 
-- a sub EQ matched to organ bass notes, as a pre-octave and a post-octave
-  filter (Toggle 2);
-- two octaves down with v13C's treatment, plus a quarter-turn version of
-  the sign lock;
-- two octaves up (Knob 5, Toggle 3);
-- v15: per-band harmonics instead of the tube, which removes the crinkle.
+- v14: v13C's sub ([octave_sub](../octave_sub/README.md), Toggle 3
+  down, which Shiv picked as the best sub) with an organ-matched sub EQ,
+  plus two octaves up and down;
+- v15: per-band harmonics instead of the tube, which removes the crinkle
+  (see "Less crinkle" below);
+- v16: Shiv's panel layout, with a Leslie and a doubling chorus on
+  Toggle 1 and aging on Toggle 2 (see "Effects stage" below).
 
-## Controls
+## Controls (v16)
 
 | Control | Does | Range / mapping |
 | --- | --- | --- |
-| Knob 1 | Dry level | 0 to 200% (linear), unity at noon, never delayed |
-| Knob 2 | Octave down level | 0 to 200%, unity at noon |
+| Knob 1 | Octave down level | 0 to 200%, unity at noon |
+| Knob 2 | Dry level | 0 to 200% (linear), unity at noon, never delayed |
 | Knob 3 | Octave up level | 0 to 200%, unity at noon (the Terrarium's up) |
 | Knob 4 | Two octaves down level | 0 to 200%, unity at noon |
-| Knob 5 | Two octaves up level | 0 to 200%, unity at noon |
-| Knob 6 | Sub high-pass | 0 = off, 1 = 250 Hz (noon = 125 Hz), by band centre, both down voices |
-| Toggle 1 | Up EQ (both up voices) | up = Terrarium (-11 dB highs, +5 dB lows), middle = half, down = flat |
-| Toggle 2 | Sub EQ (both down voices) | up = v13C as heard (v12 voicing + half shelves), middle = organ match, post only, down = organ match, pre + post |
-| Toggle 3 | Two-up input range | up = input to 875 Hz (brightest), middle = to 600 Hz, down = to 400 Hz (darkest) |
+| Knob 5 | Toggle 1 effect intensity | Leslie: 0 = still speaker, 1 = deepest; chorus: 0 = off, 1 = copies as loud as the original |
+| Knob 6 | Two octaves up level | 0 to 200%, unity at noon |
+| Toggle 1 | Effect | up = Leslie, middle = none, down = doubling chorus |
+| Toggle 2 | Aging | up = vintage EQ (band-pass), middle = normal, down = mild hiss |
+| Toggle 3 | Sub EQ (both down voices) | up = v13C as heard (v12 voicing + half shelves), middle = organ match, post only, down = organ match, pre + post |
+| Footswitch 1 | Leslie speed | press to switch fast (tremolo) / slow (chorale); starts fast |
 
-The band gate is fixed at v13's default (Knob 5 noon there). In v13 the
-Terrarium shelves (Toggle 1) applied to the subs too. Here they apply to
-the up voices only, because the subs have their own EQ.
+Fixed since v16, because their controls went to the new effects: sub
+input high-pass at 125 Hz (old Knob 6 at noon), half Terrarium shelves
+on the up voices (old Toggle 1 middle), and two-up input to 600 Hz (old
+Toggle 3 middle). The band gate is fixed at v13's default.
+
+## Effects stage (v16)
+
+Signal order: octaves + dry -> Toggle 1 effect -> aging -> soft limiter.
+The Toggle 1 effect sees the whole mix, as if the pedal fed a Leslie
+cabinet or a chorus pedal; aging comes last, like a recording of the rig.
+Every switch fades over ~30 ms, so flipping a toggle doesn't click.
+
+- **Leslie** (`core/fx/leslie.h`): an 800 Hz crossover into a horn rotor
+  and a drum rotor. Each rotor has tremolo (loudest when pointing at the
+  mic) and Doppler vibrato (a delay that swings with the rotor's distance,
+  up to 0.9 ms for the horn). Two mics on opposite sides give stereo.
+  Fast = 6.7 Hz horn / 5.8 Hz drum, slow = 0.83 / 0.7 Hz; the light horn
+  changes speed in under a second, the heavy drum takes a few seconds.
+- **Doubling chorus** (`core/fx/doubler.h`): two copies at 16 and 23 ms,
+  each drifting by 1-2 ms with two slow unrelated sines (more like a
+  second player than a regular wobble); left = original + copy 1, right =
+  original + copy 2. Loudness is held constant as Knob 5 brings them in.
+- **Vintage EQ** (`core/fx/aging.h`): 120 Hz high-pass (12 dB/octave),
+  +3 dB at 1.2 kHz, 3.5 kHz low-pass (24 dB/octave), level-matched to
+  the normal setting.
+- **Hiss**: shaped white noise (1-9 kHz), independent per side, at about
+  -60 dBFS RMS: heard in quiet moments, buried while playing.
+
+Shared helpers: `core/fx/mod_delay.h` (modulated delay with cubic
+interpolation, and `Rotor`, a trig-free sine oscillator) and
+`core/fx/biquad.h` (moved out of this effect).
 
 ## Less crinkle (v15)
 

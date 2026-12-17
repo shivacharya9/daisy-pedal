@@ -1,5 +1,6 @@
 #include <cmath>
 #include <string>
+#include <vector>
 
 #include "check.h"
 #include "effects/octave_organ/effect.h"
@@ -31,15 +32,35 @@ host::Audio Chord(std::initializer_list<float> hz, float amp, float seconds) {
   return a;
 }
 
-// One voice alone at unity: 1 = down, 2 = up, 3 = down2, 4 = up2.
-fx::Controls Voice(int knob, Toggle sub_eq = Toggle::Middle, Toggle up2_range = Toggle::Up) {
+// One voice alone at unity: 1 = down, 2 = up, 3 = down2, 4 = up2 (v16
+// panel: knobs 1, 3, 4, 6). No Toggle 1 effect, no aging.
+fx::Controls Voice(int voice, Toggle sub_eq = Toggle::Middle) {
+  static constexpr int kKnob[5] = {-1, 0, 2, 3, 5};
   fx::Controls c;
   for (float& k : c.knob) k = 0.0f;
-  c.knob[knob] = 0.5f;
-  c.toggle[0] = Toggle::Down;  // flat up EQ
-  c.toggle[1] = sub_eq;
-  c.toggle[2] = up2_range;
+  c.knob[kKnob[voice]] = 0.5f;
+  c.toggle[0] = Toggle::Middle;
+  c.toggle[1] = Toggle::Middle;
+  c.toggle[2] = sub_eq;
   return c;
+}
+
+// Dry only, at unity, with the given Toggle 1/2 settings and Knob 5.
+fx::Controls DryOnly(Toggle t1, Toggle t2, float k5 = 0.5f) {
+  fx::Controls c;
+  for (float& k : c.knob) k = 0.0f;
+  c.knob[1] = 0.5f;
+  c.knob[4] = k5;
+  c.toggle[0] = t1;
+  c.toggle[1] = t2;
+  c.toggle[2] = Toggle::Middle;
+  return c;
+}
+
+float Rms(const std::vector<float>& x, size_t from, size_t to) {
+  double e = 0;
+  for (size_t i = from; i < to; ++i) e += double(x[i]) * x[i];
+  return float(std::sqrt(e / double(to - from)));
 }
 }  // namespace
 
@@ -101,9 +122,11 @@ TEST(octave_organ_pre_low_pass) {
   CHECK(Effect::PreWeight(1600.0f, 0.0f, 1) > 0.99f);
 }
 
-// Each new voice lands on the right pitch, across the range it covers.
+// Each new voice lands on the right pitch, across the range it covers
+// (two up: input to 600 Hz; two down: above the fixed 125 Hz sub
+// high-pass, which by design thins the lowest notes' subs).
 TEST(octave_organ_two_octaves_up_and_down) {
-  for (float hz : {110.0f, 220.0f, 440.0f, 700.0f}) {
+  for (float hz : {110.0f, 165.0f, 220.0f, 440.0f}) {
     const auto in = host::Sine(hz, 0.2f, 1.5f);
     Effect fx;
     fx.Init(kSr);
@@ -112,7 +135,7 @@ TEST(octave_organ_two_octaves_up_and_down) {
     const std::string tag = " at " + std::to_string(int(hz)) + " Hz";
     CHECK_MSG(u > 0.04f, "two up " + std::to_string(u) + tag);
     CHECK_MSG(stray < 0.1f * u, "two up stray octave " + std::to_string(stray) + tag);
-    if (hz > 300.0f) continue;  // down2 of the low notes is what matters
+    if (hz < 150.0f || hz > 300.0f) continue;
     fx.Init(kSr);
     const auto dn2 = host::RunEffect(fx, in, Voice(3));
     const float d = Level(dn2, hz / 4, 24000, 72000);
@@ -129,8 +152,8 @@ TEST(octave_organ_two_up_is_polyphonic) {
   CHECK_MSG(a > 0.02f && e > 0.02f, std::to_string(a) + " " + std::to_string(e));
 }
 
-// Nothing aliases: a note above the two-up range makes nothing below 4 kHz
-// in that voice. And Toggle 3 down (to 400 Hz) leaves out a 600 Hz note.
+// Nothing aliases: a note above the two-up range (600 Hz, fixed since v16)
+// makes nothing below 4 kHz in that voice, and a note inside it does.
 TEST(octave_organ_two_up_range) {
   Effect fx;
   fx.Init(kSr);
@@ -138,13 +161,102 @@ TEST(octave_organ_two_up_range) {
   float peak = 0;
   for (size_t i = 24000; i < out.frames(); ++i) peak = std::fmax(peak, std::fabs(out.left[i]));
   CHECK_MSG(peak < 0.01f, "peak " + std::to_string(peak));
-  float lv[2];
-  for (int r = 0; r < 2; ++r) {
+  fx.Init(kSr);
+  out = host::RunEffect(fx, host::Sine(330.0f, 0.2f, 1.5f), Voice(4));
+  CHECK(Level(out, 1320.0f, 24000, 72000) > 0.02f);
+}
+
+// Toggle 1 up: the Leslie. A steady tone comes out with a moving level
+// (tremolo) that differs between left and right; Toggle 1 middle leaves
+// it steady and identical.
+TEST(octave_organ_leslie_moves_the_sound) {
+  const auto in = host::Sine(1000.0f, 0.3f, 2.0f);
+  auto spread = [&](Toggle t1, float* lr_diff) {
+    Effect fx;
     fx.Init(kSr);
-    out = host::RunEffect(fx, host::Sine(600.0f, 0.2f, 1.5f), Voice(4, Toggle::Middle, r ? Toggle::Down : Toggle::Up));
-    lv[r] = Level(out, 2400.0f, 24000, 72000);
+    const auto out = host::RunEffect(fx, in, DryOnly(t1, Toggle::Middle, 1.0f));
+    float lo = 1e9f, hi = 0.0f;
+    double d = 0, e = 0;
+    for (size_t at = 48000; at + 480 <= 96000; at += 480) {
+      const float r = Rms(out.left, at, at + 480);
+      lo = std::fmin(lo, r);
+      hi = std::fmax(hi, r);
+    }
+    for (size_t i = 48000; i < 96000; ++i) {
+      d += (out.left[i] - out.right[i]) * (out.left[i] - out.right[i]);
+      e += out.left[i] * out.left[i];
+    }
+    *lr_diff = float(d / e);
+    return 20 * std::log10(hi / lo);
+  };
+  float diff_off, diff_on;
+  const float swing_off = spread(Toggle::Middle, &diff_off);
+  const float swing_on = spread(Toggle::Up, &diff_on);
+  CHECK_MSG(swing_off < 0.5f, "level swing without Leslie " + std::to_string(swing_off) + " dB");
+  CHECK_MSG(swing_on > 3.0f, "level swing with Leslie " + std::to_string(swing_on) + " dB");
+  CHECK(diff_off < 1e-6f);
+  CHECK(diff_on > 0.1f);
+}
+
+// Knob 5 at 0: the Leslie stands still (crossover only, which adds back
+// up flat), so a steady tone stays steady.
+TEST(octave_organ_leslie_intensity_zero_is_still) {
+  Effect fx;
+  fx.Init(kSr);
+  const auto out = host::RunEffect(fx, host::Sine(1000.0f, 0.3f, 1.5f), DryOnly(Toggle::Up, Toggle::Middle, 0.0f));
+  float lo = 1e9f, hi = 0.0f;
+  for (size_t at = 24000; at + 480 <= 72000; at += 480) {
+    lo = std::fmin(lo, Rms(out.left, at, at + 480));
+    hi = std::fmax(hi, Rms(out.left, at, at + 480));
   }
-  CHECK_MSG(lv[1] < 0.1f * lv[0], std::to_string(lv[1]) + " vs " + std::to_string(lv[0]));
+  CHECK_MSG(20 * std::log10(hi / lo) < 0.5f, "swing " + std::to_string(20 * std::log10(hi / lo)));
+}
+
+// Toggle 1 down: the doubler. Left and right become different (two
+// different copies), at about the same loudness as without it.
+TEST(octave_organ_doubler_widens_at_same_level) {
+  const auto in = Chord({196.0f, 247.0f, 294.0f}, 0.1f, 2.0f);
+  Effect a, b;
+  a.Init(kSr);
+  b.Init(kSr);
+  const auto off = host::RunEffect(a, in, DryOnly(Toggle::Middle, Toggle::Middle, 1.0f));
+  const auto on = host::RunEffect(b, in, DryOnly(Toggle::Down, Toggle::Middle, 1.0f));
+  const float db = 20 * std::log10(Rms(on.left, 48000, 96000) / Rms(off.left, 48000, 96000));
+  CHECK_MSG(std::fabs(db) < 2.0f, "level change " + std::to_string(db) + " dB");
+  double d = 0, e = 0;
+  for (size_t i = 48000; i < 96000; ++i) {
+    d += (on.left[i] - on.right[i]) * (on.left[i] - on.right[i]);
+    e += on.left[i] * on.left[i];
+  }
+  CHECK(d > 0.2 * e);
+}
+
+// Toggle 2 up: vintage EQ, a band-pass. 50 Hz and 8 kHz come out at least
+// 12 dB below 1 kHz.
+TEST(octave_organ_vintage_eq_is_band_pass) {
+  float lv[3];
+  const float hz[3] = {50.0f, 1000.0f, 8000.0f};
+  for (int i = 0; i < 3; ++i) {
+    Effect fx;
+    fx.Init(kSr);
+    const auto out = host::RunEffect(fx, host::Sine(hz[i], 0.2f, 1.0f), DryOnly(Toggle::Middle, Toggle::Up));
+    lv[i] = Level(out, hz[i], 24000, 48000);
+  }
+  CHECK_MSG(lv[0] < 0.25f * lv[1], "50 Hz " + std::to_string(20 * std::log10(lv[0] / lv[1])) + " dB");
+  CHECK_MSG(lv[2] < 0.25f * lv[1], "8 kHz " + std::to_string(20 * std::log10(lv[2] / lv[1])) + " dB");
+}
+
+// Toggle 2 down: mild hiss, about -60 dBFS RMS even with no input; the
+// middle position adds none.
+TEST(octave_organ_hiss_is_mild) {
+  Effect a, b;
+  a.Init(kSr);
+  b.Init(kSr);
+  const auto hiss = host::RunEffect(a, host::Silence(1.0f), DryOnly(Toggle::Middle, Toggle::Down));
+  const auto none = host::RunEffect(b, host::Silence(1.0f), DryOnly(Toggle::Middle, Toggle::Middle));
+  const float db = 20 * std::log10(Rms(hiss.left, 12000, 48000));
+  CHECK_MSG(db > -64.0f && db < -56.0f, "hiss at " + std::to_string(db) + " dBFS");
+  CHECK(Rms(none.left, 0, 48000) == 0.0f);
 }
 
 // FastRsqrt (core/fx/dsp.h), used for every band's 1/|y| and half angle:
