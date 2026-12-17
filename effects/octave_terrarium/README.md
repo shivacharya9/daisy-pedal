@@ -15,8 +15,9 @@ the other versions are compared against.
 | Knob 2 | Octave down level | 0 to 200%, unity at noon |
 | Knob 3 | Octave up level | 0 to 200%, unity at noon |
 | Knob 4 | Two octaves down level | 0 to 200%, unity at noon |
+| Knob 6 | Sub high-pass | 0 = off, 1 = 250 Hz (noon = 125 Hz): only input above it makes an octave down (24 dB/octave-like slope, by band centre, both down voices) |
 | Toggle 1 | Octave EQ | up = the Terrarium's (high shelf -11 dB at 140 Hz, low shelf +5 dB at 160 Hz), middle = half of that, down = flat |
-| Toggle 2 | Sub low cut | up = off, middle = 120 Hz, down = 200 Hz (by band centre, both down voices) |
+| Toggle 2 | Sub low-pass | up = off, middle = 1 kHz, down = 600 Hz: only input below it makes an octave down (by band centre) |
 | Toggle 3 | Octave up | up = original. middle = fast: phase-corrected, reaches full level ~2.5x sooner (not in the original). down = fast, with a slower frequency average (a little cleaner) |
 
 The Terrarium's own knobs are log-tapered with unity at noon; here they
@@ -107,3 +108,14 @@ before doubling. The bands then add in step from the start.
 - [x] CPU estimate: about 0.7x v2's on desktop.
 - [ ] CPU on the pedal (build with `LOG=1`): avg __ % / max __ %
 - [ ] Listen next to the forum demo.
+
+## Sub band-pass (added 2026-12-17)
+
+The sub had too much low end and too little clarity, so what feeds it
+can be band-limited (`core/fx/sub_band.h`). The high-pass mostly removes
+the sub of the low E and A strings' fundamentals (41-55 Hz), the
+boomiest part; the low-pass removes the sub of upper partials (fizz).
+On the test recording, a 125 Hz high-pass cuts the share of sub energy
+below 60 Hz from ~10% to ~2%. The off-target score stays within
+0.5 dB, so this is a matter of balance and taste: listen to the
+renders in `octave-v11-sub-band/`.

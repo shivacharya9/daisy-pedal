@@ -12,8 +12,9 @@ the useful v8 ideas combined, tuned for clarity.
 | Knob 3 | Octave up level | 0 to 200%, unity at noon |
 | Knob 4 | Two octaves down level | 0 to 200%, unity at noon |
 | Knob 5 | Tonal filter | 0 = off, 1 = full. Higher is cleaner (pick noise and fizz are not octaved) but attacks start softer and reach full level later |
+| Knob 6 | Sub high-pass | 0 = off, 1 = 250 Hz (noon = 125 Hz): only input above it makes an octave down (24 dB/octave-like slope, by input frequency, both down voices) |
 | Toggle 1 | Latency | up = 8 ms, middle = 16 ms, down = 32 ms (hop 21/43/85 x 3 frames) |
-| Toggle 2 | Sub low cut | up = off, middle = 120 Hz, down = 200 Hz (by input frequency, both down voices) |
+| Toggle 2 | Sub low-pass | up = off, middle = 1 kHz, down = 600 Hz: only input below it makes an octave down (by input frequency) |
 | Toggle 3 | Octave EQ | up = the Terrarium's (high shelf -11 dB at 140 Hz, low shelf +5 dB at 160 Hz), middle = half, down = flat |
 
 ## How it works
@@ -69,3 +70,14 @@ Lower is cleaner.
   8 ms setting.
 - At full tonal filter it matches the Terrarium port's cleanliness, but
   attacks are slow (~50 ms); half strength is the balanced setting.
+
+## Sub band-pass (added 2026-12-17)
+
+The sub had too much low end and too little clarity, so what feeds it
+can be band-limited (`core/fx/sub_band.h`). The high-pass mostly removes
+the sub of the low E and A strings' fundamentals (41-55 Hz), the
+boomiest part; the low-pass removes the sub of upper partials (fizz).
+On the test recording, a 125 Hz high-pass cuts the share of sub energy
+below 60 Hz from ~10% to ~2%. The off-target score stays within
+0.5 dB, so this is a matter of balance and taste: listen to the
+renders in `octave-v11-sub-band/`.

@@ -44,6 +44,7 @@ fx::Controls Wet(float down, float up, float down2, float k5 = 0.0f) {
   c.knob[2] = up;
   c.knob[3] = down2;
   c.knob[4] = k5;
+  c.knob[5] = 0.0f;  // sub high-pass off
   c.toggle[0] = fx::Toggle::Up;
   c.toggle[2] = fx::Toggle::Down;
   return c;
@@ -155,4 +156,31 @@ TEST(octave_clear_dry_only_is_clean) {
   for (size_t i = 24000; i < out.frames(); ++i)
     worst = std::fmax(worst, std::fabs(out.left[i] - in.left[i]));
   CHECK(worst < 1e-4f);
+}
+
+// Knob 6 (sub high-pass) and Toggle 2 (sub low-pass): which input notes
+// make a sub. Full high-pass (250 Hz) drops low E's sub and keeps E4's;
+// the 600 Hz low-pass drops a 1.2 kHz note's sub and keeps A3's.
+TEST(octave_clear_sub_band_pass) {
+  struct Case { float hz, k6; fx::Toggle t2; bool kept; };
+  for (const Case& k : {Case{82.41f, 1.0f, fx::Toggle::Up, false},
+                        Case{329.6f, 1.0f, fx::Toggle::Up, true},
+                        Case{1200.0f, 0.0f, fx::Toggle::Down, false},
+                        Case{220.0f, 0.0f, fx::Toggle::Down, true}}) {
+    const auto in = host::Sine(k.hz, 0.4f, 1.5f);
+    float lv[2];
+    for (int on = 0; on < 2; ++on) {
+      fx::octave_clear::Effect fx;
+      fx.Init(kSr);
+      fx::Controls c = Wet(0.5f, 0.0f, 0.0f);
+      if (on) c.knob[5] = k.k6, c.toggle[1] = k.t2;
+      lv[on] = Level(host::RunEffect(fx, in, c), k.hz / 2, 24000, 72000);
+    }
+    const std::string tag = std::to_string(int(k.hz)) + " Hz: " + std::to_string(lv[1]) +
+                            " vs " + std::to_string(lv[0]);
+    if (k.kept)
+      CHECK_MSG(lv[1] > 0.75f * lv[0], tag);
+    else
+      CHECK_MSG(lv[1] < 0.2f * lv[0], tag);
+  }
 }

@@ -31,8 +31,13 @@
 //
 // It also offers two octaves down (the square root of the octave down).
 //
-// ONE ADDITION [F] (Toggle 3, off = the original): a phase-corrected octave
-// up, which reaches full level 2-3x sooner (see Band::Update).
+// ADDITIONS (not in the original; the defaults keep it original):
+// [F] Toggle 3: a phase-corrected octave up, which reaches full level
+//     2-3x sooner (see Band::Update).
+// [B] Knob 6 / Toggle 2: a band-pass on what feeds the octave downs. Each
+//     band's octave-down output is weighted by the band's centre frequency
+//     (core/fx/sub_band.h), so a 120 Hz high-pass means the bands below
+//     120 Hz barely make a sub.
 //
 //   in -+------------------------------------------- x dry ----------> + -> limit -> out
 //       |                                                              ^
@@ -46,6 +51,7 @@
 #include "fx/effect.h"
 #include "fx/fft.h"  // fx::Complex
 #include "fx/smooth.h"
+#include "fx/sub_band.h"
 
 namespace fx::octave_terrarium {
 
@@ -60,9 +66,9 @@ class Effect final : public EffectBase {
         "Polyphonic octaves: port of the Terrarium Poly Octave (v6a, reference).",
         {"Dry level (0 to 200%, unity at noon)", "Octave down level (unity at noon)",
          "Octave up level (unity at noon)", "Two octaves down level (unity at noon)", nullptr,
-         nullptr},
+         "Sub high-pass: 0 = off, 1 = 250 Hz (by band frequency)"},
         {"Octave EQ: up=Terrarium (-11 dB highs, +5 dB lows) mid=half down=flat",
-         "Sub low cut: up=off mid=120 Hz down=200 Hz",
+         "Sub low-pass: up=off mid=1 kHz down=600 Hz",
          "Octave up: up=original mid=fast (phase-corrected) down=fast, slower frequency average"},
         nullptr,
         0.3f,
@@ -74,7 +80,10 @@ class Effect final : public EffectBase {
     // The resampling filters are designed for 48 kHz (as on the Terrarium).
     sr_ = sample_rate;
     fs_ = sr_ / kFactor;
-    for (int n = 0; n < kBands; ++n) bands_[n].Design(CenterHz(n), fs_, BandwidthHz(n));
+    for (int n = 0; n < kBands; ++n) {
+      bands_[n].Design(CenterHz(n), fs_, BandwidthHz(n));
+      center_hz_[n] = CenterHz(n);
+    }
     for (float& v : dec1_) v = 0.0f;
     for (float& v : dec2_) v = 0.0f;
     for (float& v : int1_) v = 0.0f;
@@ -82,9 +91,11 @@ class Effect final : public EffectBase {
     for (float& v : out_buf_) v = 0.0f;
     phase_ = 0;
     for (int i = 0; i < 3; ++i) level_[i].Init(fs_, 20.0f, 0.0f);
+    high_pass_.Init(fs_, 20.0f, 0.0f);
+    weights_hp_ = weights_lp_ = -1.0f;
+    for (float& w : down_weight_) w = 1.0f;
     dry_.Init(sr_, 20.0f, 1.0f);
     eq_mode_ = -1;
-    low_cut_hz_ = -1.0f;
     first_controls_ = true;
   }
 
@@ -108,19 +119,15 @@ class Effect final : public EffectBase {
     static constexpr float kFastMs[3] = {0.0f, 2.0f, 8.0f};
     const float ms = kFastMs[int(c.toggle[2])];
     fast_a_ = ms > 0.0f ? 1.0f - std::exp(-1.0f / (0.001f * ms * fs_)) : 0.0f;
-    static constexpr float kLowCut[3] = {0.0f, 120.0f, 200.0f};
-    const float cut = kLowCut[int(c.toggle[1])];
-    if (cut != low_cut_hz_) {
-      low_cut_hz_ = cut;
-      for (int n = 0; n < kBands; ++n) {
-        const float x = cut > 0.0f ? CenterHz(n) / cut : 1e3f, x4 = x * x * x * x;
-        down_weight_[n] = cut > 0.0f ? x4 / std::sqrt(1.0f + x4 * x4) : 1.0f;
-      }
-    }
+    // [B] The sub's input band. The weights are recomputed in OctaveStep
+    // while the (smoothed) high-pass moves or the low-pass changes.
+    high_pass_.SetTarget(c.knob[5]);
+    low_pass_hz_ = kSubLowPassHz[int(c.toggle[1])];
     if (first_controls_) {
       first_controls_ = false;
       dry_.Snap(dry_.Target());
       for (auto& l : level_) l.Snap(l.Target());
+      high_pass_.Snap(high_pass_.Target());
     }
   }
 
@@ -243,6 +250,18 @@ class Effect final : public EffectBase {
   };
 
   float OctaveStep(float x) {
+    // [B] Refresh the sub band weights every 32 samples (4 ms) if needed:
+    // small steps while the knob moves, nothing when it is still.
+    high_pass_.Next();
+    if ((++weight_tick_ & 31) == 0) {
+      const float hp = kSubHighPassMaxHz * high_pass_.Value();
+      if (std::fabs(hp - weights_hp_) > 0.05f || low_pass_hz_ != weights_lp_) {
+        weights_hp_ = hp;
+        weights_lp_ = low_pass_hz_;
+        for (int n = 0; n < kBands; ++n)
+          down_weight_[n] = SubBandWeight(center_hz_[n], hp, low_pass_hz_);
+      }
+    }
     float up = 0.0f, dn1 = 0.0f, dn2 = 0.0f;
     for (int n = 0; n < kBands; ++n) bands_[n].Update(x, up, dn1, dn2, down_weight_[n], fast_a_);
     return FlushDenormal(level_[1].Next() * up + level_[0].Next() * dn1 + level_[2].Next() * dn2);
@@ -363,7 +382,7 @@ class Effect final : public EffectBase {
 
   float sr_ = 48000.0f, fs_ = 8000.0f;
   Band bands_[kBands];
-  float down_weight_[kBands] = {};
+  float down_weight_[kBands] = {}, center_hz_[kBands] = {};
   float dec1_[32] = {}, dec2_[16] = {}, int1_[32] = {}, int2_[16] = {};
   float out_buf_[kFactor] = {};
   int phase_ = 0;
@@ -371,7 +390,9 @@ class Effect final : public EffectBase {
   Smoothed dry_;
   Shelf high_shelf_, low_shelf_;
   int eq_mode_ = -1;
-  float low_cut_hz_ = -1.0f;
+  Smoothed high_pass_;  // [B] Knob 6, 0..1
+  float low_pass_hz_ = 0.0f, weights_hp_ = -1.0f, weights_lp_ = -1.0f;
+  unsigned weight_tick_ = 0;
   float fast_a_ = 0.0f;  // 0 = original octave up
   bool first_controls_ = true;
 };
