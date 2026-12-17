@@ -53,6 +53,42 @@ inline float FastRsqrt(float x) {
   return y;
 }
 
+// ---- Fast log2 / exp2 ----------------------------------------------------
+// For per-sample powers like x^0.3, computed as exp2(0.3 * log2(x)), where
+// std::pow would cost a few hundred cycles on the Cortex-M7.
+// log2: a float is 2^e * m with m in [1, 2); the exponent bits give e
+// directly and a 5th-order polynomial gives log2(m). Error < 4e-5.
+// x must be > 0 and normal.
+inline float FastLog2(float x) {
+  uint32_t i;
+  std::memcpy(&i, &x, sizeof i);
+  const float e = float(int32_t((i >> 23) & 0xff) - 127);
+  i = (i & 0x007fffffu) | 0x3f800000u;  // mantissa as a float in [1, 2)
+  float m;
+  std::memcpy(&m, &i, sizeof m);
+  const float t = m - 1.0f;
+  const float p = 3.16815423e-05f +
+                  t * (1.44127084f + t * (-0.705719485f + t * (0.40874967f +
+                  t * (-0.187743999f + t * 0.0434343352f))));
+  return e + p;
+}
+// exp2: split y into a whole part (goes straight into the exponent bits)
+// and a fraction in [0, 1) (5th-order polynomial). Relative error < 3e-7.
+inline float FastExp2(float y) {
+  y = Clamp(y, -126.0f, 126.0f);
+  const float fl = std::floor(y);
+  const float f = y - fl;
+  const float p = 0.99999977f +
+                  f * (0.69315676f + f * (0.24013177f + f * (0.05587644f +
+                  f * (0.00894063f + f * 0.00189439f))));
+  uint32_t i;
+  std::memcpy(&i, &p, sizeof i);
+  i += uint32_t(int32_t(fl)) << 23;
+  float r;
+  std::memcpy(&r, &i, sizeof r);
+  return r;
+}
+
 // ---- Saturation ---------------------------------------------------------
 // Fast tanh approximation (Pade), accurate to ~0.1% in [-3, 3], clamped
 // outside so the output never exceeds +/-1.

@@ -7,9 +7,13 @@
 //   - an even level (it should swirl, not pump),
 //   - shape control from soft to choppy, and tap tempo,
 //   - stereo that moves around the room instead of just doubling,
-//   - an optional dose of vintage warmth (Character knob).
+//   - optional vintage warmth (Toggle 1 voicings).
 //
-// How it differs from the brownface model (harmtrem_vintage):
+// Panel: K1 rate, K2 depth, K3 crossover, K4 level, K5 shape, K6 softness.
+// Toggle 1 voicing (up warm / middle modern / down warmer), Toggle 2
+// loudness (natural / half steady / steady), Toggle 3 bands and stereo
+// (2-band mono / 2-band stereo swap / 3-band wide). Footswitch 1: tap,
+// hold 1 s to cycle the tap division (1/4, 1/8, triplet).
 //
 // 1. Crossover. The vintage circuit uses gentle 6 dB/octave RC filters with
 //    a gap between them, which scoops the low mids even at zero depth. Here
@@ -20,13 +24,14 @@
 //
 // 2. Equal-power gain law. Each band's gain is sqrt(1 + depth * lfo) and
 //    sqrt(1 - depth * lfo). Squared, these are powers that always add to 2,
-//    so the total loudness stays constant through the whole cycle (for a
+//    so the measured power stays constant through the whole cycle (for a
 //    guitar, the bands are mostly different notes and harmonics, so their
-//    powers add). The peak gain is sqrt(2) = +3 dB, never more.
+//    powers add). The peak gain is sqrt(2) = +3 dB, never more. The ear
+//    doesn't add bands by power, though: see 6.
 //
-// 3. Character (Knob 6) morphs from this clean modern voice (0) to the
-//    warmth of the brownface circuit (1), borrowing what measurements of
-//    harmtrem_vintage on Shiv's recording showed makes it sound that way:
+// 3. Voicing (Toggle 1). "Character" (0 = this clean design, 1 = full
+//    brownface flavour) fades in what measurements of harmtrem_vintage on
+//    Shiv's recording showed makes it sound warm:
 //    (a) a broad, fixed low-mid scoop (up to -5.5 dB, a wide bell centred on
 //        the crossover), like the gap between the vintage RC filters;
 //    (b) the bass swinging deeper than the treble: the treble's swing is
@@ -39,17 +44,24 @@
 //    (e) a moving notch: an allpass rotates the treble band's phase by up
 //        to ~130 degrees at the crossover, so the bands partly cancel there
 //        each time they pass through equal level (the "phasey" sweep).
-//    Because every element fades in with the knob, Character 0 is exactly
-//    the clean design and anything between is a blend.
+//    Middle = modern (Character 0). Up = warm: Character 0.8, the setting
+//    that came closest to harmtrem_vintage. Down = warmer: Character 1,
+//    plus the treble swinging only 0.7x as far as the bass, the bass band
+//    1.6 dB up and the treble 1.5 dB down, and some built-in softness.
+//    Switching glides over 30 ms, so it doesn't click.
 //
-// 4. Three-band mode (Toggle 3 middle). An extra split gives low / mid /
+// 4. Softness (Knob 6) rounds the bottom of each dip; see Gain().
+//
+// 5. Three-band mode (Toggle 3 down). An extra split gives low / mid /
 //    high bands driven by three LFO copies 120 degrees apart, so the
 //    emphasis rotates bass -> mids -> treble. The three powers 1 + d*cos(.)
 //    still add to a constant. To keep the sum flat, the low band gets the
 //    allpass that the second split adds to the mid + high bands.
 //
-// 5. Blend mode (Toggle 3 down): the harmonic swirl plus a gentle ordinary
-//    volume tremolo, a quarter cycle later, for a more pulsing feel.
+// 6. Steady loudness (Toggle 2): a loudness model (equal-loudness
+//    weighting plus Zwicker's power^0.3 per band) predicts how loud the
+//    mix sounds at each instant and an overall gain cancels the wobble;
+//    see LoudnessCompensation().
 //
 // Stereo: in mono-in builds both outputs share one set of filters (the
 // inputs are the same signal), so stereo costs only a second set of gains.
@@ -75,11 +87,13 @@ class Effect final : public EffectBase {
         {"Rate (0.5 to 12 Hz)", "Depth (0 to 100%)",
          "Crossover (150 to 1500 Hz)", "Level (-9 to +9 dB)",
          "Shape (triangle > sine at noon > square)",
-         "Character (clean > brownface warmth)"},
-        {"Tap division: up=1/4 mid=1/8 down=triplet",
-         "Stereo: up=mono mid=wide (90 deg) down=swap (180 deg)",
-         "Bands: up=2-band mid=3-band rotating down=2-band + volume"},
-        "Tap tempo (move Knob 1 to go back to the knob)",
+         "Softness (0 = as voiced, up = rounder, gentler dips)"},
+        {"Voicing: up=warm (brownface-matched) mid=modern down=warmer",
+         "Loudness: up=natural mid=half steady down=steady (perceived)",
+         "Bands/stereo: up=2-band mono mid=2-band stereo swap down=3-band "
+         "rotating, wide stereo"},
+        "Tap tempo (move Knob 1 to go back to the knob); hold 1 s to cycle "
+        "the tap division 1/4 > 1/8 > triplet",
         0.0f,
     };
     return info;
@@ -92,39 +106,82 @@ class Effect final : public EffectBase {
     xover_hz_.Init(sr_, 30.0f, 474.0f);
     level_.Init(sr_, 20.0f, 1.0f);
     shape_.Init(sr_, 30.0f, 0.5f);
-    character_.Init(sr_, 30.0f, 0.5f);
+    character_.Init(sr_, 30.0f, 0.0f);
+    warmer_.Init(sr_, 30.0f, 0.0f);
+    softness_.Init(sr_, 30.0f, 0.5f);
+    loudness_.Init(sr_, 30.0f, 0.0f);
+    pw_coeff_ = 1.0f - std::exp(-1.0f / (0.05f * sr_));
     tap_.Init(sr_);
-    for (auto& ch : ch_) ch = Channel{};
+    tap_before_press_ = tap_;
+    tap_div_ = 1.0f;
+    held_samples_ = 0;
+    held_ = false;
+    for (auto& ch : ch_) {
+      ch = Channel{};
+      for (int k = 0; k < 3; ++k) {
+        // Equal-loudness weighting (ISO 226, 70 phon), fitted: low shelf
+        // -20 dB at 150 Hz, +3 dB bell at 3.15 kHz, low-pass at 7 kHz.
+        // Fixed, so set once with the Cookbook (double maths is fine here).
+        ch.kw_lo[k].Set(Biquad::kLowShelf, 150.0, -20.0, 0.6, sr_);
+        ch.kw_pk[k].Set(Biquad::kPeak, 3150.0, 3.0, 0.9, sr_);
+        ch.kw_lp[k].Set(Biquad::kLowPass, 7000.0, 0.0, 0.6, sr_);
+      }
+    }
     set_hz_ = set_char_ = -1.0f;
     UpdateFilters();
     phase_ = 0.0f;
   }
 
   void SetControls(const Controls& c) override {
+    // A press could be the start of a hold (to change the tap division),
+    // so remember the tap state from before it; if it does turn into a
+    // 1 s hold, that press is taken back and the tempo is left alone.
+    if (c.fs1_pressed) tap_before_press_ = tap_;
     tap_.Tap(c.fs1_pressed, c.knob[0]);
-    const float div = c.toggle[0] == Toggle::Up ? 1.0f
-                      : c.toggle[0] == Toggle::Middle ? 2.0f : 3.0f;
-    rate_hz_.SetTarget(tap_.Active() ? div * tap_.RateHz()
+    held_ = c.fs1_held;
+    rate_hz_.SetTarget(tap_.Active() ? tap_div_ * tap_.RateHz()
                                      : MapExp(c.knob[0], 0.5f, 12.0f));
     depth_.SetTarget(MapLin(c.knob[1], 0.0f, 1.0f));
     xover_hz_.SetTarget(MapExp(c.knob[2], 150.0f, 1500.0f));
     level_.SetTarget(MapDb(c.knob[3], -9.0f, 9.0f));
     shape_.SetTarget(MapLin(c.knob[4], 0.0f, 1.0f));
-    character_.SetTarget(MapLin(c.knob[5], 0.0f, 1.0f));
-    stereo_offset_ = c.toggle[1] == Toggle::Up ? 0.0f
-                     : c.toggle[1] == Toggle::Middle ? 0.25f : 0.5f;
-    mode_ = c.toggle[2];
+    softness_.SetTarget(MapLin(c.knob[5], 0.0f, 1.0f));
+    // Voicing presets. Character 0.8 is where the knob-matching against
+    // harmtrem_vintage landed; "warmer" goes to 1 and adds more on top.
+    // Both glide (30 ms), so flipping the toggle doesn't click.
+    character_.SetTarget(c.toggle[0] == Toggle::Middle ? 0.0f
+                         : c.toggle[0] == Toggle::Up ? kWarmCharacter : 1.0f);
+    warmer_.SetTarget(c.toggle[0] == Toggle::Down ? 1.0f : 0.0f);
+    loudness_.SetTarget(c.toggle[1] == Toggle::Up ? 0.0f
+                        : c.toggle[1] == Toggle::Middle ? 0.5f : 1.0f);
+    three_ = c.toggle[2] == Toggle::Down;
+    stereo_offset_ = c.toggle[2] == Toggle::Up ? 0.0f
+                     : c.toggle[2] == Toggle::Middle ? 0.5f : 0.25f;
   }
 
   void Process(const float* in_l, const float* in_r, float* out_l,
                float* out_r, size_t n) override {
     tap_.Tick(n);
+    // Footswitch 1 held for 1 s: next tap division (once per hold).
+    if (held_) {
+      const bool was_short = held_samples_ < size_t(sr_);
+      held_samples_ += n;
+      if (was_short && held_samples_ >= size_t(sr_)) {
+        tap_div_ = tap_div_ >= 3.0f ? 1.0f : tap_div_ + 1.0f;
+        tap_ = tap_before_press_;  // the hold's press wasn't a tap
+      }
+    } else {
+      held_samples_ = 0;
+    }
     UpdateFilters();
     const bool shared = in_l == in_r;  // mono-in build: filter once
-    const bool three = mode_ == Toggle::Middle;
+    const bool three = three_;
     for (size_t i = 0; i < n; ++i) {
       xover_hz_.Next();
       character_.Next();
+      warm2_now_ = warmer_.Next();
+      loud_now_ = loudness_.Next();
+      soft_now_ = Clamp(softness_.Next() + 0.35f * warm2_now_, 0.0f, 1.0f);
       const float depth = depth_.Next();
       const float shape = shape_.Next();
       const float level = level_.Next();
@@ -144,8 +201,26 @@ class Effect final : public EffectBase {
       }
       float pr = phase_ + stereo_offset_;
       if (pr >= 1.0f) pr -= 1.0f;
-      out_l[i] = SoftLimit(level * Mix(bl, phase_, swing, depth, shape, three));
-      out_r[i] = SoftLimit(level * Mix(br, pr, swing, depth, shape, three));
+      float gl[3], gr[3];
+      float yl = Mix(bl, phase_, swing, shape, three, gl);
+      float yr = Mix(br, pr, swing, shape, three, gr);
+      if (loud_now_ > 0.0f) {
+        // The loudness model needs logs and powers, so it runs every 8th
+        // sample (6 kHz, far faster than any LFO) and a one-pole glide
+        // fills in between.
+        if ((comp_counter_++ & 7) == 0) {
+          comp_target_[0] = LoudnessCompensation(ch_[0], gl, three);
+          comp_target_[1] = LoudnessCompensation(shared ? ch_[0] : ch_[1], gr, three);
+        }
+        comp_[0] += 0.25f * (comp_target_[0] - comp_[0]);
+        comp_[1] += 0.25f * (comp_target_[1] - comp_[1]);
+        yl *= comp_[0];
+        yr *= comp_[1];
+      } else {
+        comp_[0] = comp_[1] = comp_target_[0] = comp_target_[1] = 1.0f;
+      }
+      out_l[i] = SoftLimit(level * yl);
+      out_r[i] = SoftLimit(level * yr);
     }
   }
 
@@ -156,6 +231,8 @@ class Effect final : public EffectBase {
     Biquad low_ap;      // 3-band: matches split_b's phase on the low band
     Biquad char_ap;     // Character: phase rotation on the top band
     Biquad scoop;       // Character: broad low-mid bell before the split
+    Biquad kw_lo[3], kw_pk[3], kw_lp[3];  // loudness weighting, per band
+    float pw[3] = {0, 0, 0};       // weighted band power, ~50 ms average
   };
 
   void Split(Channel& ch, float x, bool three, float* b) {
@@ -177,37 +254,105 @@ class Effect final : public EffectBase {
       // Tube warmth, blended in with Character (so 0 stays exactly clean).
       for (int k = 0; k < 3; ++k) b[k] += char_now_ * (brownface::Tube(b[k], 2.0f) - b[k]);
     }
+    // How loud each band sounds, before the tremolo touches it (used by
+    // the steady-loudness mode): weight it like the ear, then take the
+    // mean square over ~50 ms, slow enough to ignore the LFO. The weighting
+    // follows the ISO 226 equal-loudness contour at 70 phon (a loud-ish
+    // amp in a room): 100 Hz counts 12 dB less than 1 kHz, 50 Hz 21 dB
+    // less, 3 kHz about 3.5 dB more. Three biquads match it within ~2.5 dB
+    // from 50 Hz to 10 kHz.
+    for (int k = 0; k < 3; ++k) {
+      if (k == 1 && !three) continue;
+      const float w = ch.kw_lp[k].Process(ch.kw_pk[k].Process(ch.kw_lo[k].Process(b[k])));
+      ch.pw[k] += pw_coeff_ * (w * w - ch.pw[k]);
+      if (ch.pw[k] < 1e-12f) ch.pw[k] = 0.0f;
+    }
   }
 
   // Applies the band gains for one LFO phase and sums the bands.
-  float Mix(const float* b, float phase, float swing, float depth,
-            float shape, bool three) const {
+  // Writes the band gains to g (the loudness model needs them).
+  float Mix(const float* b, float phase, float swing, float shape, bool three,
+            float* g) const {
     if (three) {
       // Three LFO copies 120 degrees apart: low, mid, high.
       float p1 = phase + (1.0f / 3.0f), p2 = phase + (2.0f / 3.0f);
       if (p1 >= 1.0f) p1 -= 1.0f;
       if (p2 >= 1.0f) p2 -= 1.0f;
-      return Gain(1.0f + swing * Lfo(phase, shape)) * b[0] +
-             Gain(1.0f + swing * Lfo(p1, shape)) * b[1] +
-             Gain(1.0f + TrebleSwing() * swing * Lfo(p2, shape)) * b[2];
+      g[0] = LowTilt() * Gain(1.0f + swing * Lfo(phase, shape));
+      g[1] = Gain(1.0f + swing * Lfo(p1, shape));
+      g[2] = HighTilt() * Gain(1.0f + TrebleSwing() * swing * Lfo(p2, shape));
+    } else {
+      const float lfo = Lfo(phase, shape);
+      g[0] = LowTilt() * Gain(1.0f + swing * lfo);
+      g[1] = 0.0f;
+      g[2] = HighTilt() * Gain(1.0f - TrebleSwing() * swing * lfo);
     }
-    const float lfo = Lfo(phase, shape);
-    float y = Gain(1.0f + swing * lfo) * b[0] +
-              Gain(1.0f - TrebleSwing() * swing * lfo) * b[2];
-    if (mode_ == Toggle::Down) {
-      // Blend: an ordinary volume tremolo a quarter cycle later, half depth.
-      float pv = phase + 0.25f;
-      if (pv >= 1.0f) pv -= 1.0f;
-      y *= 1.0f - 0.25f * depth * (1.0f + Lfo(pv, shape));
-    }
-    return y;
+    return g[0] * b[0] + g[1] * b[1] + g[2] * b[2];
   }
 
-  // Character 1: the treble swings 0.85x as far as the bass.
-  float TrebleSwing() const { return 1.0f - 0.15f * char_now_; }
+  // Steady loudness (Toggle 2). Equal-power gains keep the measured power
+  // steady, but the ear doesn't add bands up by power. Zwicker's loudness
+  // model: each critical band contributes "specific loudness" that grows
+  // like (power)^0.3 (that's why +10 dB sounds about twice as loud, since
+  // 10^0.3 = 2), and the contributions add. So when the bass swells by
+  // +3 dB and the treble drops to silence, the total loudness changes
+  // even though the power didn't, and it changes more when the treble
+  // carries most of what you hear.
+  //
+  // Per sample: loudness now N = sum over bands of (P_k * g_k^2)^0.3, with
+  // P_k the band's weighted power and g_k its tremolo gain; the target
+  // N_ref is the same sum with the tremolo at rest. One overall gain G
+  // with G^0.6 * N = N_ref puts the loudness back:
+  //   G = (N_ref / N)^(1 / 0.6)
+  // It is computed from the gains themselves, not by measuring the
+  // output afterwards, so it has no lag and doesn't wobble on low notes.
+  // Limited to +-6 dB so a band in cut-off can't drag the rest up too far.
+  //
+  // One refinement: the ear sums loudness per critical band, and each of
+  // our bands spans many of them. If a band's power is spread over n
+  // critical bands, the sum of n * (P/n)^0.3 is n^0.7 times (P)^0.3. So
+  // each band's term is scaled by (its width in 1/3 octaves)^0.7, counting
+  // from 50 Hz to 8 kHz (spread_, set with the crossover). Checked on
+  // guitar-1.wav against a finer 1/3-octave loudness model: without it the
+  // treble-heavy half of the cycle came out ~0.3 phon too quiet.
+  float LoudnessCompensation(const Channel& ch, const float* g, bool three) const {
+    const float rest[3] = {LowTilt(), 1.0f, HighTilt()};
+    float n = 0.0f, n_ref = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+      if (k == 1 && !three) continue;
+      if (ch.pw[k] <= 0.0f) continue;
+      const float lp = FastLog2(ch.pw[k]);
+      n += spread_[k] * FastExp2(0.3f * (lp + FastLog2(std::fmax(g[k] * g[k], 1e-8f))));
+      n_ref += spread_[k] * FastExp2(0.3f * (lp + 2.0f * FastLog2(rest[k])));
+    }
+    if (n <= 0.0f || n_ref <= 0.0f) return 1.0f;
+    const float log_g = Clamp((FastLog2(n_ref) - FastLog2(n)) / 0.6f, -1.0f, 1.0f);
+    return FastExp2(loud_now_ * log_g);  // Toggle 2 middle: half (in dB)
+  }
 
-  // Equal-power gain: sqrt of a power that can't go below zero.
-  static float Gain(float power) {
+  // Character 1: the treble swings 0.85x as far as the bass; the warmer
+  // voicing takes that to 0.7x (more bass/treble bias).
+  float TrebleSwing() const { return 1.0f - 0.15f * char_now_ - 0.15f * warm2_now_; }
+  // Warmer voicing: bass band +1.6 dB, treble band -1.5 dB.
+  float LowTilt() const { return 1.0f + 0.2f * warm2_now_; }
+  float HighTilt() const { return 1.0f - 0.16f * warm2_now_; }
+
+  // Equal-power gain: the square root of the band's power, 1 + swing * lfo.
+  //
+  // Softness rounds the bottom of each dip. Without it the power runs in a
+  // straight line down to 0 (or is cut off there), and in decibels, which
+  // is how we hear level, that is a sharp V-shaped trough. With it the
+  // power goes through a "soft floor": 0.5 * (p + sqrt(p^2 + f^2)). Far
+  // above f this is just p; near 0 it bends smoothly and levels off at
+  // f / 2. So the dips become rounded and a bit shallower while the peaks
+  // are untouched. f grows with the Softness knob (and the warmer voicing
+  // adds some by default).
+  float Gain(float power) const {
+    if (soft_now_ > 0.0f) {
+      const float f = 0.35f * soft_now_;
+      const float q = power * power + f * f;
+      power = 0.5f * (power + q * FastRsqrt(q));
+    }
     return power > 1e-6f ? power * FastRsqrt(power) : 0.0f;
   }
 
@@ -246,7 +391,7 @@ class Effect final : public EffectBase {
     const float hz = xover_hz_.Value(), c = character_.Value();
     if (std::fabs(hz - set_hz_) > 0.003f * hz || std::fabs(c - set_char_) > 0.004f) {
       // 3-band: splits an octave each side of the knob's frequency.
-      const float lo = mode_ == Toggle::Middle ? 0.5f * hz : hz;
+      const float lo = three_ ? 0.5f * hz : hz;
       const float hi = 2.0f * hz;
       // Character 0 -> allpass 5 octaves above the band (nearly no phase
       // change in it), 1 -> 1.46x the crossover, which turns the treble
@@ -255,11 +400,11 @@ class Effect final : public EffectBase {
       // partly cancel, most when their gains are equal, so a notch comes
       // and goes twice per cycle. (At exactly 90 degrees nothing would
       // move; at 180 the notch gets deep and narrow.)
-      const float split_top = mode_ == Toggle::Middle ? hi : hz;
+      const float split_top = three_ ? hi : hz;
       const float ap_hz = split_top * std::exp2(0.55f + 4.45f * (1.0f - c));
       // Broad scoop centred between the bands (in 3-band mode, on the
       // lower split, where the vintage gap sits), up to -5.5 dB.
-      const float scoop_hz = mode_ == Toggle::Middle ? lo : hz;
+      const float scoop_hz = three_ ? lo : hz;
       for (auto& ch : ch_) {
         ch.split_a.Set(lo, sr_);
         ch.split_b.Set(hi, sr_);
@@ -269,23 +414,41 @@ class Effect final : public EffectBase {
       }
       set_hz_ = hz;
       set_char_ = c;
-      set_mode_ = mode_;
-    } else if (mode_ != set_mode_) {
+      set_three_ = three_;
+      // Band widths in 1/3 octaves, for the loudness model.
+      auto thirds = [](float a, float b) { return std::fmax(1.0f, 3.0f * std::log2(b / a)); };
+      const float lo_edge = std::fmax(lo, 51.0f), hi_edge = std::fmin(three_ ? hi : hz, 7900.0f);
+      spread_[0] = std::pow(thirds(50.0f, lo_edge), 0.7f);
+      spread_[1] = std::pow(thirds(lo, hi), 0.7f);
+      spread_[2] = std::pow(thirds(three_ ? hi_edge : std::fmax(hz, 51.0f), 8000.0f), 0.7f);
+    } else if (three_ != set_three_) {
       set_hz_ = -1.0f;  // band layout changed: recompute next block
       UpdateFilters();
     }
   }
 
   float sr_ = 48000.0f;
-  Smoothed rate_hz_, depth_, xover_hz_, level_, shape_, character_;
-  TapTempo tap_;
+  // Toggle 1 up: the voicing matched to harmtrem_vintage (0.40 dB away).
+  static constexpr float kWarmCharacter = 0.8f;
+
+  Smoothed rate_hz_, depth_, xover_hz_, level_, shape_, character_, warmer_, softness_;
+  Smoothed loudness_;
+  float warm2_now_ = 0.0f, soft_now_ = 0.0f, loud_now_ = 0.0f;
+  float pw_coeff_ = 0.0f;
+  float spread_[3] = {1.0f, 1.0f, 1.0f};
+  float comp_[2] = {1.0f, 1.0f}, comp_target_[2] = {1.0f, 1.0f};
+  uint32_t comp_counter_ = 0;
+  float tap_div_ = 1.0f;
+  size_t held_samples_ = 0;
+  bool held_ = false;
+  TapTempo tap_, tap_before_press_;
   Channel ch_[2];
   float set_hz_ = -1.0f, set_char_ = -1.0f;
-  Toggle set_mode_ = Toggle::Up;
-  float char_now_ = 0.5f;  // Character, smoothed, this sample
+  bool set_three_ = false;
+  float char_now_ = 0.0f;  // Character, smoothed, this sample
   float phase_ = 0.0f;
   float stereo_offset_ = 0.0f;
-  Toggle mode_ = Toggle::Up;
+  bool three_ = false;
 };
 
 }  // namespace fx::harmtrem_modern
