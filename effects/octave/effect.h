@@ -351,6 +351,10 @@ class Effect final : public EffectBase {
     float hz = 0.0f, d0 = 0.0f;
     Complex d1, d2, c1, c2;  // coefficients
     Complex s1, s2, y, prev_y;
+    // Fast octave up (the v6 Terrarium port's "fast up"): the band's mean
+    // frequency as an averaged one-sample turn, and the conjugate of the
+    // filter's phase there, which is undone before doubling.
+    Complex turn, unphase = {1.0f, 0.0f};
 
     void Design(float center, float fs, float bw) {
       // Audio EQ Cookbook low-pass (Q = 1/sqrt 2) with cutoff bw/2, then
@@ -370,7 +374,8 @@ class Effect final : public EffectBase {
       const double k1 = -2.0 * cw / a0, k2 = (1.0 - std::sqrt(2.0) * sw / 2.0) / a0;
       c1 = {float(e1r * k1), float(e1i * k1)};
       c2 = {float(e2r * k2), float(e2i * k2)};
-      s1 = s2 = y = prev_y = {};
+      s1 = s2 = y = prev_y = turn = {};
+      unphase = {1.0f, 0.0f};
     }
     // Unit-length response at the frequency whose e^(iw) is u (|u| = 1).
     Complex Response(Complex u) const {
@@ -445,7 +450,27 @@ class Effect final : public EffectBase {
       const float m2 = Norm2(b.y);
       if (m2 < 1e-24f) continue;
       const float inv = FastRsqrt(m2);  // 1 / |y|
-      up += (b.y.re * b.y.re - b.y.im * b.y.im) * inv;
+      if (kFastUp) {
+        // FAST OCTAVE UP. A partial at frequency w reaches several
+        // neighbouring bands, and each band shifts it by its own filter
+        // phase. Doubling the angle doubles those shifts, so the bands'
+        // octaves start out partly out of step and only settle once the
+        // narrow filters have fully rung up (40-80 ms). Measuring w per
+        // band (the averaged turn y[n] conj(y[n-1])) and rotating y back
+        // by the filter's phase at w lines the bands up from the start.
+        Band& bm = main_[n];
+        bm.turn = bm.turn + kFastUpA * (Conj(bm.prev_y) * bm.y - bm.turn);
+        // The average is slow (64 ms), so refreshing the correction at
+        // 500 Hz loses nothing and costs a sixteenth of doing it per sample.
+        if ((tick_ & 15) == 0) {
+          const float t2 = Norm2(bm.turn);
+          if (t2 > 1e-30f) bm.unphase = Conj(bm.Response(FastRsqrt(t2) * bm.turn));
+        }
+        const Complex yc = b.y * bm.unphase;
+        up += (yc.re * yc.re - yc.im * yc.im) * inv;
+      } else {
+        up += (b.y.re * b.y.re - b.y.im * b.y.im) * inv;
+      }
       if (!want_up2_ || n >= up2_count_) continue;
       const Complex y2 = b.y * b.y, y4 = y2 * y2;
       up2 += up2_weight_[n] * y4.re * inv * inv * inv;
@@ -608,6 +633,12 @@ class Effect final : public EffectBase {
   }
 
   static constexpr float kLevelA = 0.0606f, kTurnA = 0.0606f;
+  // Fast octave up: on, frequency averaged over ~64 ms (at 8 kHz). Only
+  // the turn's direction is used, so a slow average still points the right
+  // way within a few ms of a new note, and it measured cleaner than 2-32 ms
+  // averages (a steadier frequency gives a steadier correction).
+  static constexpr bool kFastUp = true;
+  static constexpr float kFastUpA = 0.00195f;
   static constexpr float kGateOpen = 0.0606f, kGateClose = 0.0083f;
   static constexpr float kGateRel = 0.2f, kGateFloor = 0.002f;
   static constexpr float kLockFade = 0.0124f;
