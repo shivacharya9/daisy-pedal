@@ -1,5 +1,5 @@
 # One-word commands for everyday work. Run `make help`.
-EFFECT ?= passthrough
+EFFECT ?= octave
 IN ?= audio/pluck.wav
 ARGS ?=
 

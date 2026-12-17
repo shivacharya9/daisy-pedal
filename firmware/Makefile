@@ -6,11 +6,14 @@
 #
 # Build libDaisy and DaisySP once first:  make -C lib/libDaisy && make -C lib/DaisySP
 
-EFFECT ?= passthrough
+EFFECT ?= octave
 ROOT := ..
 
-ifeq ($(wildcard $(ROOT)/effects/$(EFFECT)/effect.h),)
-$(error No effect named '$(EFFECT)': expected effects/$(EFFECT)/effect.h)
+# The effect lives in effects/<name>/ or, for kept experiments, in
+# dev/<project>/<name>/ (e.g. EFFECT=octave_terrarium).
+EFFECT_HEADER := $(patsubst $(ROOT)/%,%,$(firstword $(wildcard $(ROOT)/effects/$(EFFECT)/effect.h $(ROOT)/dev/*/$(EFFECT)/effect.h)))
+ifeq ($(EFFECT_HEADER),)
+$(error No effect named '$(EFFECT)': expected effects/$(EFFECT)/effect.h or dev/*/$(EFFECT)/effect.h)
 endif
 
 TARGET = $(EFFECT)
@@ -21,7 +24,7 @@ $(shell mkdir -p build)
 CPP_SOURCES = main.cpp $(ROOT)/hothouse/hothouse.cpp
 C_INCLUDES = -I$(ROOT)/core -I$(ROOT)/hothouse -I$(ROOT)
 C_DEFS = -DFX_FIRMWARE \
-         '-DFX_HEADER="effects/$(EFFECT)/effect.h"' \
+         '-DFX_HEADER="$(EFFECT_HEADER)"' \
          -DFX_CLASS=fx::$(EFFECT)::Effect
 ifeq ($(LOG),1)
 C_DEFS += -DFX_LOG
