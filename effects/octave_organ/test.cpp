@@ -43,9 +43,17 @@ fx::Controls Voice(int knob, Toggle sub_eq = Toggle::Middle, Toggle up2_range = 
 }
 }  // namespace
 
-// Toggle 2 up is v13C exactly as heard (octave_sub, T3 down, T1 middle).
-TEST(octave_organ_v13c_setting_matches_octave_sub) {
-  const auto in = Chord({110.0f, 164.81f, 220.0f}, 0.12f, 1.5f);
+// Toggle 2 up is v13C's sound with v15's per-band harmonics in place of
+// its tube: still close to octave_sub (T3 down, T1 middle) overall, but
+// with no intermodulation. Two notes (G3, D4) make subs at 98 and 147 Hz;
+// a tube on their sum adds 147 + 98 = 245 Hz (and 2*98 + 147 = 343 Hz),
+// which neither sub note owns. Per-band harmonics only make each note's
+// own multiples (196, 294, ...).
+TEST(octave_organ_sub_has_no_intermodulation) {
+  host::Audio in = host::Silence(1.5f);
+  for (size_t i = 0; i < in.frames(); ++i)
+    in.left[i] = 0.1f * float(std::sin(2 * M_PI * 196 * i / kSr) + std::sin(2 * M_PI * 294 * i / kSr));
+  in.right = in.left;
   fx::octave_organ::Effect organ;
   organ.Init(kSr);
   const auto a = host::RunEffect(organ, in, Voice(1, Toggle::Up));
@@ -58,12 +66,17 @@ TEST(octave_organ_v13c_setting_matches_octave_sub) {
   c.toggle[0] = Toggle::Middle;
   c.toggle[2] = Toggle::Down;
   const auto b = host::RunEffect(sub, in, c);
-  double d = 0, e = 0;
-  for (size_t i = 0; i < a.frames(); ++i) {
-    d += (a.left[i] - b.left[i]) * (a.left[i] - b.left[i]);
-    e += b.left[i] * b.left[i];
-  }
-  CHECK_MSG(d < 1e-4 * e, "difference " + std::to_string(std::sqrt(d / e)));
+  const size_t from = 24000, to = 72000;
+  const float fa = Level(a, 98, from, to), fb = Level(b, 98, from, to);
+  CHECK(std::fabs(20 * std::log10(fa / fb)) < 1.0f);  // same sub level
+  // Same harmonic character (the 2nd harmonic, 196 Hz, is a 4th above a
+  // note the guitar played, so it is clearly audible): within 6 dB.
+  const float h2a = Level(a, 196, from, to) / fa, h2b = Level(b, 196, from, to) / fb;
+  CHECK(h2a > 0.5f * h2b);
+  // Intermodulation: v13C's tube is at about -28 dB; v15 must be < -50.
+  const float ima = Level(a, 245, from, to) / fa, imb = Level(b, 245, from, to) / fb;
+  CHECK(imb > 0.02f);
+  CHECK_MSG(ima < 0.003f, "245 Hz at " + std::to_string(20 * std::log10(ima)) + " dB");
 }
 
 // The organ EQs take out the 80-130 Hz weight that v13's voicing added,

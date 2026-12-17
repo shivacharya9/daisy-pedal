@@ -1,11 +1,29 @@
-// octave_organ: version 14 of the poly-octave comparison. v13C's octave
-// down (Terrarium bands + fine bass bank, sign lock, band gate, envelope
-// follow, compressor and tube: see effects/octave_sub/effect.h) with
+// octave_organ: versions 14-15 of the poly-octave comparison. v13C's
+// octave down (Terrarium bands + fine bass bank, sign lock, band gate,
+// envelope follow, compressor and tube: see effects/octave_sub/effect.h)
+// with
 //   - a sub EQ matched to organ bass notes, as a pre-octave filter (on
 //     what feeds the octave down) and a post-octave filter (on the sub);
 //   - two octaves down treated like the sub (sign lock for its four-way
-//     ambiguity, envelope, compressor, tube);
-//   - two octaves up.
+//     ambiguity, harmonics, envelope, compressor);
+//   - two octaves up;
+//   - v15: the tube replaced by per-band harmonics (below).
+//
+// PER-BAND HARMONICS (v15). Shiv heard "crinkling" in the sub. Turning
+// the v13C stages off one by one, on their recording, showed the tube was
+// the main cause (with the band gate a distant second). A tube is one
+// nonlinearity on the SUM of every sub note: with a chord in it, it makes
+// not just each note's harmonics but sum and difference tones between
+// notes (intermodulation), and those beat and burst at the moments the
+// notes' peaks line up. That rough, crackly texture is the crinkle.
+// The fix keeps the tube's harmonics but makes them per note: each band
+// already holds one sub partial as a complex arrow z = |y| e^{i phi/2}.
+// Squaring it gives the same partial's 2nd harmonic (angle doubled),
+// cubing gives the 3rd, and no product between different bands is ever
+// formed, so there is nothing to intermodulate. Each is divided by
+// (|y| + knee) once per power, so the harmonics grow with level and then
+// level off, like a tube's do: at the default settings they match the old
+// tube's measured h2/h3 within ~1-3 dB from quiet to loud notes.
 //
 // THE SUB EQ (Toggle 2; the measurements are in README.md)
 // Shiv found v13C's sub too heavy in the low mids. We compared its long-
@@ -19,8 +37,8 @@
 //   - Pre (before octaving) decides which guitar partials make a sub at
 //     all. A pre low-pass removes the subs of the guitar's upper partials
 //     (above ~1.1 kHz), which an organ note doesn't have and which only
-//     add fizz; and since it acts BEFORE the tube, those partials can't
-//     intermodulate there either (an EQ after the tube cannot undo that).
+//     add fizz. (In v14 it also kept them out of the tube, where they
+//     would intermodulate; v15's per-band harmonics can't do that.)
 // Toggle 2: up = v13C as you heard it, middle = organ EQ (post only),
 // down = organ EQ (pre + post).
 //
@@ -45,7 +63,7 @@
 //   in -+--------------------------------------------------------- x dry --> + -> limit -> out
 //       +-> 48k -> 8k -> bands -+-> up (Terrarium), up EQ ------+             ^
 //                               +-> down, down2 -> lock, gate,  +-> 48k ------+
-//                               |   env, comp, tube -> sub EQ --+             |
+//                               |   harmonics, env, comp -> EQ -+             |
 //                               +-> up2 (<= 875 Hz in) -> up EQ -> wide 48k --+
 #pragma once
 #include <cmath>
@@ -170,9 +188,9 @@ constexpr EqStage kOrganPost[] = {
 };
 // Toggle 2 down: organ match, pre + post. Pre: a low-pass (24 dB/octave-
 // like, by band centre) at 1.1 kHz on what feeds the subs, so the guitar's
-// upper partials (and their intermodulation in the tube) don't make subs.
-// That leaves the sub thin above ~500 Hz, which the post EQ fills back in
-// from the tube's clean harmonics of the notes (+6.5 dB at 750 Hz), and
+// upper partials don't make subs. That leaves the sub thin above ~500 Hz,
+// which the post EQ fills back in from the harmonics of the sub notes
+// themselves (+6.5 dB at 750 Hz), and
 // it trims 100 and 300 Hz to keep the low mids light.
 constexpr float kOrganPreLowPassHz = 1100.0f;
 constexpr EqStage kOrganPrePost[] = {
@@ -393,15 +411,17 @@ class Effect final : public EffectBase {
     float mag, level, slow, local;
     Complex turn;
     float gate, gate_target, weight;
+    float harm_k;  // 1 / (level + knee), for the per-band harmonics
 
     void Attach(const Band* b) {
       *this = SubVoice{};
       band = b;
       sign = sign2 = lock = lock_gain = gate = gate_target = weight = 1.0f;
+      harm_k = 1.0f / kHarmKnee;
       lock2 = lock2_gain = {1.0f, 0.0f};
     }
   };
-  // Compressor + tube state, one per sub voice.
+  // Compressor state, one per sub voice.
   struct Amp {
     float gain = 1.0f, dc = 0.0f;
   };
@@ -457,15 +477,18 @@ class Effect final : public EffectBase {
       if (v.down1.re < 0.0f && std::signbit(v.down1.im) != std::signbit(prev_down1.im))
         v.sign2 = -v.sign2;
       const float g = v.weight * v.gate;
-      dn1 += g * v.lock_gain * v.down1.re;
+      if (g < 1e-4f) continue;  // gated or filtered out: skip the maths
+      // [5] This band's sub plus its own 2nd and 3rd harmonics (v15).
+      const float knee = v.harm_k;
+      dn1 += g * Harmonics(v.lock_gain * v.down1, knee);
       sub_power += (g * v.mag) * (g * v.mag);
       if (want_dn2_) {
         v.down2 = v.sign2 * HalfAngle(v.down1, inv);  // |down1| = |y|
-        dn2 += g * (v.lock2_gain * v.down2).re;
+        dn2 += g * Harmonics(v.lock2_gain * v.down2, knee);
       }
     }
 
-    // Envelope follow, then compressor + tube, on each sub voice (v13C).
+    // Envelope follow, then compressor, on each sub voice.
     const float shape = EnvelopeGain(sub_power);
     const float level = shape * std::sqrt(sub_power);
     dn1 = BassAmp(amp_[0], shape * dn1, level);
@@ -503,6 +526,7 @@ class Effect final : public EffectBase {
       SubVoice& v = sub_[i];
       v.local = local;
       v.slow += 0.0247f * (v.level - v.slow);  // 20 ms (updated at 2 kHz)
+      v.harm_k = 1.0f / (v.level + kHarmKnee);  // a divide at 2 kHz, not 8
       const float thr = std::fmax(kGateRel * local, kGateFloor);
       const float r = v.level / thr;
       v.gate_target = r >= 1.0f ? 1.0f : r * r;
@@ -560,13 +584,23 @@ class Effect final : public EffectBase {
     return e.gain;
   }
 
-  // [5] Compressor (3:1, 5/120 ms) + tube, as in v13C.
+  // One band's sub arrow z (|z| = |y|) plus its 2nd and 3rd harmonics:
+  // Re(z + h2 z^2 k + h3 z^3 k^2), k = 1 / (level + knee) (level = |y|
+  // smoothed over ~2 ms, so k is refreshed with the gates at 2 kHz). For a quiet band
+  // (|y| << knee) the harmonics shrink like a tube's when driven softly;
+  // for a loud one they approach h2 and h3 of the fundamental.
+  static float Harmonics(Complex z, float k) {
+    const Complex z2 = z * z, z3 = z2 * z;
+    return z.re + kHarm2 * k * z2.re + kHarm3 * k * k * z3.re;
+  }
+
+  // Compressor (3:1, 5/120 ms), as in v13C. v14's tube came after it; v15
+  // makes those harmonics per band instead (see the header). The DC
+  // blocker stays as a guard: it costs one multiply.
   static float BassAmp(Amp& a, float s, float level) {
     const float target = level > kCompThr ? std::pow(kCompThr / level, 1.0f - 1.0f / 3.0f) : 1.0f;
     a.gain += (target < a.gain ? kCompAtk : kCompRel) * (target - a.gain);
-    float y = kCompMakeup * a.gain * s;
-    const float z = (y + kTubeBias) / kTubeScale;
-    y = kTubeScale * (FastTanh(z) - FastTanh(kTubeBias / kTubeScale)) / kTubeSlope;
+    const float y = kCompMakeup * a.gain * s;
     a.dc += kDcA * (y - a.dc);
     return y - a.dc;
   }
@@ -578,8 +612,11 @@ class Effect final : public EffectBase {
   static constexpr float kLockRel = 0.1f, kDip = 0.7f, kFlipDot = -0.5f, kSameFreq = 0.0024f;
   static constexpr float kEnvA = 0.0606f, kLagA = 0.00623f, kGainA = 0.0308f;
   static constexpr float kCompThr = 0.06f, kCompMakeup = 1.4f, kCompAtk = 0.0247f, kCompRel = 0.00104f;
-  static constexpr float kTubeScale = 0.25f, kTubeBias = 0.05f, kDcA = 0.0078f;
-  static constexpr float kTubeSlope = 0.96104f;  // 1 - tanh(0.2)^2
+  // Per-band harmonics, fitted to v14's tube: h2 -35/-29/-27/-25 dB and
+  // h3 -49/-38/-33/-30 dB at input 0.05/0.1/0.2/0.4; these give
+  // -31/-28/-26/-25 and -46/-39/-34/-31.
+  static constexpr float kHarm2 = 0.12f, kHarm3 = 0.03f, kHarmKnee = 0.05f;
+  static constexpr float kDcA = 0.0078f;
 
   float sr_ = 48000.0f, fs_ = 8000.0f;
   Resample6 rs_;

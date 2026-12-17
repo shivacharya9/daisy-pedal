@@ -1,8 +1,9 @@
 # octave_organ
 
 **What it does:** polyphonic octaves with four octave voices: one and two
-octaves down, and one and two octaves up. This is **version 14** of the
-poly-octave comparison. It is built on v13C
+octaves down, and one and two octaves up. This is **versions 14 and 15**
+of the poly-octave comparison (v15 = the same controls with the tube
+replaced by per-band harmonics; see "Less crinkle" below). It is built on v13C
 ([octave_sub](../octave_sub/README.md) with Toggle 3 down), which Shiv
 picked as the best sub. On top of that it has:
 
@@ -10,7 +11,8 @@ picked as the best sub. On top of that it has:
   filter (Toggle 2);
 - two octaves down with v13C's treatment, plus a quarter-turn version of
   the sign lock;
-- two octaves up (Knob 5, Toggle 3).
+- two octaves up (Knob 5, Toggle 3);
+- v15: per-band harmonics instead of the tube, which removes the crinkle.
 
 ## Controls
 
@@ -29,6 +31,48 @@ picked as the best sub. On top of that it has:
 The band gate is fixed at v13's default (Knob 5 noon there). In v13 the
 Terrarium shelves (Toggle 1) applied to the subs too. Here they apply to
 the up voices only, because the subs have their own EQ.
+
+## Less crinkle (v15)
+
+**The complaint.** Shiv heard a "crinkling" texture in the sub, even with
+v13C's five stages.
+
+**Finding the cause.** We turned v13C's stages off one by one on Shiv's
+recording and measured a crinkle proxy: how much the sub's spectrum
+(250-1800 Hz, 4 ms frames) jumps up from frame to frame while no new note
+is being picked (the 95th percentile). Lower is smoother.
+
+| Sub | Crinkle (p95) |
+| --- | --- |
+| v14, all stages | 0.80 |
+| v14 without the tube | 0.77 |
+| v14 with only the tube on | 0.80 |
+| v14 with only the gate on | 0.75 |
+| v14 with every stage off | 0.64 |
+| Terrarium port | 0.70 |
+| **v15** | **0.65** |
+
+The tube was the main cause. A tube is one nonlinearity on the sum of all
+the sub notes, so on a chord it also makes sum and difference tones
+between the notes (intermodulation). Those land between the notes and beat
+and burst where the notes' peaks line up: the crinkle. The band gate adds
+a little on its own, but with the other stages on, it barely shows.
+
+**The fix.** Each band holds one sub partial as a complex arrow. Squaring
+the arrow gives that partial's own 2nd harmonic and cubing it gives the
+3rd. Different bands are never multiplied together, so nothing can
+intermodulate. The harmonics are scaled by 1 / (level + knee), so they
+grow with level and then level off like a tube's. With
+h2 = 0.12, h3 = 0.03 and knee = 0.05 they match the old tube's measured
+harmonics within 1-4 dB from quiet to loud notes (2nd harmonic -31/-28/
+-26/-25 dB vs the tube's -35/-29/-27/-25 dB at input 0.05/0.1/0.2/0.4).
+
+**Result.** On two notes (G3 + D4), the difference tone at 245 Hz drops
+from -27 to -32 dB (tube) to -58 to -60 dB (v15). The chord artifact score
+improves by 1.5-2.6 dB on E5, G and Am, and the recording's crinkle proxy
+falls from 0.80 to 0.65, about where it is with every stage off. CPU is
+slightly lower than v14, because gated bands are skipped and the knee's
+divide runs at 2 kHz.
 
 ## The sub EQ: comparing with organ bass
 
@@ -61,11 +105,10 @@ pre + post EQ.
 - **Pre + post (Toggle 2 down)** adds a filter before octaving. The pre
   part is a low-pass at 1.1 kHz on which input bands make a sub. The
   guitar's partials above 1.1 kHz make subs at 550-850 Hz, which an organ
-  note doesn't have. Worse, they meet the other partials in the tube and
-  intermodulate there, and no EQ after the tube can undo that. In the
-  v13 tests, cutting them before octaving made the sub 1-2.5 dB cleaner
+  note doesn't have. In v14 they also met the other partials in the tube
+  and intermodulated there (v15 has no tube). In the v13 tests, cutting them before octaving made the sub 1-2.5 dB cleaner
   (less energy away from the true sub partials). The post part then
-  rebuilds definition from the tube's clean harmonics of the notes:
+  rebuilds definition from the harmonics of the sub notes themselves:
   +6.5 dB at 750 Hz, -2.5 dB at 100 and 300 Hz, and +1.8 dB overall to
   match v13C's level.
 
@@ -77,8 +120,8 @@ quarter turn that best agrees with its stronger neighbour's. The check
 allows for a quarter of the two filters' phase difference. The lock mostly
 makes neighbouring bands add instead of cancel (single notes come out
 about 3 dB louder), and it makes the sound neither cleaner nor rougher.
-Envelope follow, compressor and tube are the same as on the sub, with
-their own compressor and tube.
+Per-band harmonics, envelope follow and compressor are the same as on the
+sub, with its own compressor.
 
 **Two up** quadruples each band's angle: y^4 / |y|^3. It only takes input
 up to 875 Hz, because the output must stay under the 8 kHz rate's 4 kHz
@@ -108,7 +151,7 @@ cleaner). "Speaks" = 10 ms RMS reaches half its peak.
 So two up is about as clean as the Terrarium's octave up, except on dense
 chords. Two down is about as clean as the Terrarium's and speaks 9-27 ms
 sooner. Some of the remaining "artifact" energy in the down voices is the
-tube's harmonics, which are there on purpose.
+harmonics, which are there on purpose. (This table is from v14.)
 
 On the recording, two up to 875 Hz puts 99.9% of its energy below
 3.6 kHz. The rest is more than 58 dB down.
