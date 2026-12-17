@@ -9,6 +9,8 @@
 //   - LED 1 lights while footswitch 1 is held
 //   - holding BOTH footswitches for 2 s reboots into flash (DFU) mode
 //   - measures CPU load; build with LOG=1 to print it over USB serial
+#include <new>
+
 #include "daisy_seed.h"
 #include "fx/bypass.h"
 #include "fx/controls.h"
@@ -23,7 +25,12 @@ using daisy::AudioHandle;
 namespace {
 
 Hothouse hw;
-FX_CLASS effect;
+// The effect lives in zeroed RAM (.bss) and is constructed at the top of
+// main(). A plain global `FX_CLASS effect;` with non-zero member defaults
+// is stored as an initialised image in FLASH (.data): for the octave
+// effects that was 9-18 KB of the 128 KB, mostly zeros.
+alignas(FX_CLASS) unsigned char effect_storage[sizeof(FX_CLASS)];
+FX_CLASS& effect = *reinterpret_cast<FX_CLASS*>(effect_storage);
 fx::BypassFader bypass;
 daisy::Led led_fs1, led_bypass;
 daisy::CpuLoadMeter cpu;
@@ -71,6 +78,7 @@ void AudioCallback(AudioHandle::InputBuffer in, AudioHandle::OutputBuffer out,
 }  // namespace
 
 int main() {
+  new (effect_storage) FX_CLASS();  // see effect_storage above
   hw.Init(true);  // true = run the CPU at full 480 MHz
   hw.SetAudioBlockSize(48);  // 1 ms per block at 48 kHz
   hw.SetAudioSampleRate(daisy::SaiHandle::Config::SampleRate::SAI_48KHZ);
