@@ -16,6 +16,9 @@
 //     and broadband junk are not octaved. The price is softer, later
 //     attacks; turn K5 down for a faster attack.
 //   - v8c's fade expander.
+//   - Toggle 3 middle: the sub gets a "bass voicing" EQ after octaving
+//     (core/fx/sub_band.h: less 50-60 Hz boom, more 400-600 Hz
+//     definition), applied as a gain per output bin.
 //   - A band-pass on what feeds the sub (Knob 6 high-pass, Toggle 2
 //     low-pass; core/fx/sub_band.h explains why): each octave-down bin is
 //     weighted by the input frequency it was shifted from.
@@ -37,6 +40,7 @@ struct Tag {};
 
 static Complex g_masked[kBins], g_spec[kBins];
 static float g_scratch[kBins];
+static float g_voicing[kBins];  // the sub's bass voicing per output bin
 
 class Effect final : public OctaveShell<Effect, 21, 43, 85> {
  public:
@@ -49,7 +53,7 @@ class Effect final : public OctaveShell<Effect, 21, 43, 85> {
          "Tonal filter: 0 = off, 1 = full (cleaner, but softer, later attacks)",
          "Sub high-pass: 0 = off, 1 = 250 Hz (by input frequency)"},
         {"Latency: up=8 ms mid=16 ms down=32 ms", "Sub low-pass: up=off mid=1 kHz down=600 Hz",
-         "Octave EQ: up=Terrarium mid=half down=flat"},
+         "Octave EQ: up=Terrarium mid=half + bass voicing on the sub down=flat"},
         nullptr,
         0.3f,
     };
@@ -60,12 +64,16 @@ class Effect final : public OctaveShell<Effect, 21, 43, 85> {
     stft_.InitTables();
     high_pass_.Init(LowRateHz(), 20.0f, 0.0f);
     first_ = true;
+    SubVoicing v;
+    v.Init(LowRateHz());
+    for (size_t b = 0; b < kBins; ++b) g_voicing[b] = v.Magnitude(float(b) * LowRateHz() / float(kN));
   }
 
   // Knob 6 and Toggle 2: the sub's input band (core/fx/sub_band.h).
   void ExtraControls(const Controls& c) {
     high_pass_.SetTarget(c.knob[5]);
     low_pass_hz_ = kSubLowPassHz[int(c.toggle[1])];
+    voiced_ = c.toggle[2] == Toggle::Middle;
     if (first_) {
       first_ = false;
       high_pass_.Snap(high_pass_.Target());
@@ -87,8 +95,12 @@ class Effect final : public OctaveShell<Effect, 21, 43, 85> {
       const size_t top = size_t(kMaxInHz * float(kN) / LowRateHz());
       TonalMask(stft_.Cur(), g_masked, g_scratch, kBins, top, kMaskBeta, 1.0f - Knob5());
       shifter_.Process(g_masked, stft_.Prev(), stft_.Hop(), top, g, LowRateHz() / float(kN),
-                       [hp = kSubHighPassMaxHz * high_pass_.Value(), lp = low_pass_hz_](
-                           float hz) { return SubBandWeight(hz, hp, lp); },
+                       [hp = kSubHighPassMaxHz * high_pass_.Value(), lp = low_pass_hz_,
+                        voiced = voiced_, per_bin = float(kN) / LowRateHz()](float in_hz,
+                                                                             float out_hz) {
+                         const float w = SubBandWeight(in_hz, hp, lp);
+                         return voiced ? w * g_voicing[size_t(out_hz * per_bin + 0.5f)] : w;
+                       },
                        g_spec);
       stft_.Synthesise(g_spec);
     }
@@ -101,7 +113,7 @@ class Effect final : public OctaveShell<Effect, 21, 43, 85> {
   FadeExpander fade_;
   Smoothed high_pass_;
   float low_pass_hz_ = 0.0f;
-  bool first_ = true;
+  bool first_ = true, voiced_ = false;
 };
 
 }  // namespace fx::octave_clear

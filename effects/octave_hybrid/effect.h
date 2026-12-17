@@ -120,7 +120,7 @@ class Effect final : public OctaveShell<Effect, 21, 43, 85> {
       TonalMask(stft_.Cur(), g_masked, g_scratch, kBins, top, kMaskBeta, 1.0f - Knob5());
       const float cut = kMaxHighPassHz * high_pass_.Value();
       shifter_.Process(g_masked, stft_.Prev(), stft_.Hop(), top, g, LowRateHz() / float(kN),
-                       [cut](float hz) { return HighPass(hz, cut); }, g_spec);
+                       [cut](float hz, float) { return HighPass(hz, cut); }, g_spec);
       stft_.Synthesise(g_spec);
     }
     return stft_.Pop() * fade + up;

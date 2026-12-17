@@ -86,7 +86,7 @@ class Effect final : public OctaveShell<Effect> {
       FrameGains(g);
       const size_t top = size_t(kMaxInHz * float(kN) / LowRateHz());
       shifter_.Process(stft_.Cur(), stft_.Prev(), stft_.Hop(), top, g, LowRateHz() / float(kN),
-                       [this](float hz) { return SubLowCut(hz); }, g_spec);
+                       [this](float hz, float) { return SubLowCut(hz); }, g_spec);
       stft_.Synthesise(g_spec);
     }
     return stft_.Pop();

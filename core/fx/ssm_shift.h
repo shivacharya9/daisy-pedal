@@ -29,7 +29,9 @@ class SsmShifter {
   // cur: this frame's spectrum (possibly masked); prev: last frame's
   // (only its phase is used). gain[v][b]: level of voice v at output bin b
   // is gain_of(v, u * bin_hz) with u the input bin; passed as levels plus
-  // a sub-cut callable. Adds all voices into out[].
+  // a callable sub_cut(input_hz, output_hz) giving the octave downs'
+  // weight (by the input partial and/or the output frequency, e.g. an EQ).
+  // Adds all voices into out[].
   template <class SubCut>
   void Process(const Complex* cur, const Complex* prev, size_t hop, size_t top, const float* level,
                float bin_hz, const SubCut& sub_cut, Complex* out) {
@@ -107,7 +109,7 @@ class SsmShifter {
         const float u = map_[b];
         const Complex z = n > 0 ? ref_[p] * UnitAt(u) : UnitAt(u);
         s[b] = std::sqrt(pred_energy_[b]) * z;
-        const float g = level[v] * (v == 1 ? 1.0f : sub_cut(u * bin_hz) * harm_[p]);
+        const float g = level[v] * (v == 1 ? 1.0f : sub_cut(u * bin_hz, float(b) * bin_hz) * harm_[p]);
         out[b] = out[b] + g * s[b];
       }
       for (size_t b = bmax + 1; b < kBins; ++b) s[b] = {};

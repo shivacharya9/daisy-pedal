@@ -38,6 +38,8 @@
 //     band's octave-down output is weighted by the band's centre frequency
 //     (core/fx/sub_band.h), so a 120 Hz high-pass means the bands below
 //     120 Hz barely make a sub.
+// [V] Toggle 1 middle: half the Terrarium EQ plus a "bass voicing" EQ on
+//     the octave downs only, after octaving (core/fx/sub_band.h).
 //
 //   in -+------------------------------------------- x dry ----------> + -> limit -> out
 //       |                                                              ^
@@ -67,7 +69,7 @@ class Effect final : public EffectBase {
         {"Dry level (0 to 200%, unity at noon)", "Octave down level (unity at noon)",
          "Octave up level (unity at noon)", "Two octaves down level (unity at noon)", nullptr,
          "Sub high-pass: 0 = off, 1 = 250 Hz (by band frequency)"},
-        {"Octave EQ: up=Terrarium (-11 dB highs, +5 dB lows) mid=half down=flat",
+        {"Octave EQ: up=Terrarium (-11 dB highs, +5 dB lows) mid=half + bass voicing on the sub down=flat",
          "Sub low-pass: up=off mid=1 kHz down=600 Hz",
          "Octave up: up=original mid=fast (phase-corrected) down=fast, slower frequency average"},
         nullptr,
@@ -92,6 +94,7 @@ class Effect final : public EffectBase {
     phase_ = 0;
     for (int i = 0; i < 3; ++i) level_[i].Init(fs_, 20.0f, 0.0f);
     high_pass_.Init(fs_, 20.0f, 0.0f);
+    voicing_.Init(fs_);
     weights_hp_ = weights_lp_ = -1.0f;
     for (float& w : down_weight_) w = 1.0f;
     dry_.Init(sr_, 20.0f, 1.0f);
@@ -109,6 +112,7 @@ class Effect final : public EffectBase {
     const int eq = int(c.toggle[0]);
     if (eq != eq_mode_) {
       eq_mode_ = eq;
+      voicing_.Reset();
       static constexpr float kScale[3] = {1.0f, 0.5f, 0.0f};
       // EQ coefficients change instantly; the shelves are gentle, so a
       // flip makes at most a soft thump.
@@ -264,7 +268,9 @@ class Effect final : public EffectBase {
     }
     float up = 0.0f, dn1 = 0.0f, dn2 = 0.0f;
     for (int n = 0; n < kBands; ++n) bands_[n].Update(x, up, dn1, dn2, down_weight_[n], fast_a_);
-    return FlushDenormal(level_[1].Next() * up + level_[0].Next() * dn1 + level_[2].Next() * dn2);
+    float sub = level_[0].Next() * dn1 + level_[2].Next() * dn2;
+    if (eq_mode_ == 1) sub = voicing_.Process(sub);  // [V] bass voicing
+    return FlushDenormal(level_[1].Next() * up + sub);
   }
 
   // Newest-first history, as in the Terrarium's ring buffers: buf[0] is the
@@ -391,6 +397,7 @@ class Effect final : public EffectBase {
   Shelf high_shelf_, low_shelf_;
   int eq_mode_ = -1;
   Smoothed high_pass_;  // [B] Knob 6, 0..1
+  SubVoicing voicing_;  // [V] Toggle 1 middle
   float low_pass_hz_ = 0.0f, weights_hp_ = -1.0f, weights_lp_ = -1.0f;
   unsigned weight_tick_ = 0;
   float fast_a_ = 0.0f;  // 0 = original octave up
