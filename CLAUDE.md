@@ -11,6 +11,13 @@ this: explain the *why* in comments and in replies, without dumbing it down.
   `fx::<name>::Effect`), `test.cpp`, `README.md`. Folder names are
   snake_case. CMake and the firmware find effects by folder name; no
   registration needed.
+- `dev/<project>/<name>/` experiments kept for comparison, same layout as
+  an effect (e.g. `dev/octave/` holds the 16 versions that led to
+  `effects/octave`; its README.md is the development history). CMake, the
+  tests and `make firmware EFFECT=<name>` find them too, so folder names
+  must be unique across `effects/` and `dev/`. When an experiment becomes
+  the finished effect, move it to `effects/` and document the history in
+  the dev folder.
 - `host/` desktop tools: `fxrender` (effect on a WAV), `fxgen` (test
   signals), WAV I/O, generated registry.
 - `tests/` tiny test framework + `generic_tests.cpp`, which runs safety

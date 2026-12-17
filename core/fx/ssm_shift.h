@@ -1,5 +1,5 @@
 // ssm_shift.h: the Signalsmith Stretch-style octave shifter of octave_ssm
-// (v8b), as a reusable engine. See effects/octave_ssm/effect.h for the
+// (v8b), as a reusable engine. See dev/octave/octave_ssm/effect.h for the
 // idea and what had to change for our low-delay window.
 //
 // Signalsmith Stretch: Geraint Luff, MIT licence, (c) 2022 Signalsmith
