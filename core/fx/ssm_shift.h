@@ -19,6 +19,13 @@ class SsmShifter {
 
   void Reset() { std::memset(voice_, 0, sizeof(voice_)); }
 
+  // Level of the octave downs made from upper harmonics (1 = all partials
+  // are shifted, as before; 0 = only each note's fundamental). See
+  // MarkHarmonics().
+  void SetHarmonicLevel(float h) { harm_level_ = h; }
+  // false = the octave-up voice is not made (another engine makes it).
+  void EnableUp(bool on) { up_on_ = on; }
+
   // cur: this frame's spectrum (possibly masked); prev: last frame's
   // (only its phase is used). gain[v][b]: level of voice v at output bin b
   // is gain_of(v, u * bin_hz) with u the input bin; passed as levels plus
@@ -53,7 +60,10 @@ class SsmShifter {
     ++stamp_;
     SmoothEnergy(float(N) / float(hop), lim);
     const size_t n = FindPeaks(lim);
+    MarkHarmonics(n);
+    if (n == 0) harm_[0] = 1.0f;
     for (int v = 0; v < kVoices; ++v) {
+      if (v == 1 && !up_on_) continue;
       const float r = kRatio[v];
       // Output bins above r x the input limit can only hold leakage.
       const size_t bmax = std::min(kBins - 1, size_t(r * float(top)) + 8);
@@ -97,7 +107,7 @@ class SsmShifter {
         const float u = map_[b];
         const Complex z = n > 0 ? ref_[p] * UnitAt(u) : UnitAt(u);
         s[b] = std::sqrt(pred_energy_[b]) * z;
-        const float g = level[v] * (v == 1 ? 1.0f : sub_cut(u * bin_hz));
+        const float g = level[v] * (v == 1 ? 1.0f : sub_cut(u * bin_hz) * harm_[p]);
         out[b] = out[b] + g * s[b];
       }
       for (size_t b = bmax + 1; b < kBins; ++b) s[b] = {};
@@ -171,11 +181,36 @@ class SsmShifter {
           emax = std::fmax(emax, energy_[b]);
           ++b;
         }
-        if (emax > floor) peak_in_[n++] = bsum / esum;
+        if (emax > floor) peak_e_[n] = emax, peak_in_[n++] = bsum / esum;
       }
       ++b;
     }
     return n;
+  }
+
+  // Which peaks are upper harmonics of a lower peak (frequency within 2.5%
+  // of 2x, 3x, ... 8x a peak no more than 30 dB below the loudest).
+  // Octave-down of a harmonic lands on or between the note's own lower
+  // harmonics (h/2 x f0), which thickens and muddies the sub; an analog
+  // octave divider only ever divides the fundamental. harm_[p] is the gain
+  // for the octave downs made from peak p.
+  void MarkHarmonics(size_t n) {
+    float loudest = 0.0f;
+    for (size_t p = 0; p < n; ++p) loudest = std::fmax(loudest, peak_e_[p]);
+    for (size_t p = 0; p < n; ++p) {
+      harm_[p] = 1.0f;
+      if (harm_level_ >= 1.0f) continue;
+      for (size_t q = 0; q < p; ++q) {
+        if (peak_e_[q] < 1e-3f * loudest || harm_[q] < 1.0f) continue;  // q must be a fundamental
+        const float ratio = peak_in_[p] / peak_in_[q];
+        if (ratio > 8.5f) continue;
+        const float k = std::nearbyint(ratio);
+        if (k >= 2.0f && std::fabs(ratio - k) < 0.025f * k) {
+          harm_[p] = harm_level_;
+          break;
+        }
+      }
+    }
   }
 
   // Output bin -> fractional input bin: r x each peak at the peaks,
@@ -214,6 +249,9 @@ class SsmShifter {
   static inline float peak_in_[kBins / 2 + 1], peak_out_[kBins / 2 + 1];
   static inline Complex voice_[kVoices][kBins], ref_[kBins / 2 + 1];
   static inline uint32_t seen_[kBins];
+  static inline float peak_e_[kBins / 2 + 1], harm_[kBins / 2 + 1];
+  float harm_level_ = 1.0f;
+  bool up_on_ = true;
   const Complex *cur_ = nullptr, *prev_ = nullptr;
   float bin_adv_ = 1.0f;
   size_t last_ = 0;

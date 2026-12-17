@@ -297,13 +297,14 @@ class OctaveShell : public EffectBase {
     requested_hop_ = kHops[int(c.toggle[0])];
     static constexpr float kLowCut[3] = {0.0f, 120.0f, 200.0f};
     sub_low_cut_hz_ = kLowCut[int(c.toggle[1])];
-    const int eq = int(c.toggle[2]);
+    const int eq = fixed_eq_ >= 0 ? fixed_eq_ : int(c.toggle[2]);
     if (eq != eq_mode_) {
       eq_mode_ = eq;
       static constexpr float kScale[3] = {1.0f, 0.5f, 0.0f};
       high_shelf_.Set(-11.0f * kScale[eq], 140.0f, sr_, true);
       low_shelf_.Set(5.0f * kScale[eq], 160.0f, sr_, false);
     }
+    self().ExtraControls(c);
     // A latency change rebuilds the windows: fade out, switch, fade in.
     switch_fade_.SetTarget(requested_hop_ == hop_ ? 1.0f : 0.0f);
     if (first_controls_) {
@@ -350,6 +351,11 @@ class OctaveShell : public EffectBase {
   }
   float LowRateHz() const { return fs_; }
   float Knob5() const { return knob5_.Value(); }  // K5, smoothed, for effects that use it
+  // For effects that use Toggle 3 for something else: fix the octave EQ
+  // (0 = Terrarium, 1 = half, 2 = flat). Call in Setup().
+  void FixEq(int mode) { fixed_eq_ = mode; }
+  // Derived effects may hide this to read more controls (K6, T2, T3).
+  void ExtraControls(const Controls&) {}
 
  private:
   Derived& self() { return static_cast<Derived&>(*this); }
@@ -366,7 +372,7 @@ class OctaveShell : public EffectBase {
 
   float sr_ = 48000.0f, fs_ = 8000.0f, sub_low_cut_hz_ = 0.0f;
   size_t hop_ = 64, requested_hop_ = 64;
-  int eq_mode_ = -1;
+  int eq_mode_ = -1, fixed_eq_ = -1;
   bool first_controls_ = true;
   Resample6 rs_;
   Smoothed dry_, gain_[kVoices], switch_fade_, knob5_;
