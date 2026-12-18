@@ -118,7 +118,8 @@ TEST(tape_echo_no_wow_means_steady_pitch) {
 }
 
 TEST(tape_echo_wow_modes_wander_in_order) {
-  // Full wow: the studio deck wanders least, the old cassette most.
+  // Full wow: the reel-to-reel station wanders least, the cassette deck
+  // most, the tape echo in between.
   float spread[3];
   for (int m = 0; m < 3; ++m) {
     fx::tape_echo::Effect fx;
@@ -132,9 +133,9 @@ TEST(tape_echo_wow_modes_wander_in_order) {
     spread[m] = StdRel(CycleFreqs(wet, size_t(1.5f * kSr), wet.size()));
     std::printf("    pitch spread, machine %d: %.3f%%\n", m, 100 * spread[m]);
   }
-  CHECK(spread[0] > 1e-3f);
-  CHECK(spread[0] < spread[1]);
-  CHECK(spread[1] < spread[2]);
+  CHECK(spread[1] > 1e-3f);
+  CHECK(spread[1] < spread[0]);
+  CHECK(spread[0] < spread[2]);
 }
 
 TEST(tape_echo_delay_does_not_drift_with_wow) {
@@ -196,24 +197,59 @@ TEST(tape_echo_hold_gives_infinite_repeats) {
   CHECK(late > 0.05f);
 }
 
-TEST(tape_echo_hiss_only_where_asked) {
-  // Hiss is gated: silent input stays silent, and Toggle 2 middle is no
-  // hiss even while playing.
+TEST(tape_echo_hiss_rides_on_the_repeats_only) {
+  // A short tone, then silence. Hiss is part of the echo: none on the dry
+  // signal, none with Repeats volume at 0, none with Toggle 2 in the
+  // middle, and it ends shortly after the last audible repeat.
+  host::Audio in = host::Sine(200.0f, 0.2f, 0.5f);
+  in.left.resize(size_t(8 * kSr), 0.0f);
+  in.right.resize(size_t(8 * kSr), 0.0f);
+  auto wet_db = [&](const std::vector<float>& w, float from, float to) {
+    double e = 0;
+    for (size_t i = size_t(from * kSr); i < size_t(to * kSr); ++i) e += w[i] * w[i];
+    return float(10 * std::log10(e / ((to - from) * kSr) + 1e-30));
+  };
   for (Toggle t : {Toggle::Up, Toggle::Middle, Toggle::Down}) {
+    for (float vol : {0.0f, 1.0f}) {
+      fx::tape_echo::Effect fx;
+      fx.Init(kSr);
+      fx::Controls c = Plain();
+      c.knob[0] = vol;
+      c.knob[1] = 0.5f;
+      c.knob[4] = 1.0f;
+      c.toggle[1] = t;
+      const auto wet = Wet(in, host::RunEffect(fx, in, c));
+      // Before the first repeat arrives (0.1-0.25 s): the dry tone alone.
+      const float before = wet_db(wet, 0.1f, 0.25f);
+      // While repeats play (echoes plus any hiss); long after, nothing.
+      const float during = wet_db(wet, 1.2f, 1.5f);
+      const float after = wet_db(wet, 7.0f, 8.0f);
+      std::printf("    hiss toggle %d vol %.0f: before %.1f during %.1f after %.1f dBFS\n",
+                  int(t), vol, before, during, after);
+      CHECK(before < -120.0f);
+      CHECK(after < -120.0f);
+      if (vol == 0.0f) CHECK(during < -120.0f);
+    }
+  }
+  // Hiss level itself: with echoes ringing, Toggle 2 up/down, full knob.
+  for (Toggle t : {Toggle::Up, Toggle::Down}) {
     fx::tape_echo::Effect fx;
     fx.Init(kSr);
     fx::Controls c = Plain();
-    c.knob[0] = 0.0f;  // no echo: what's left over the dry is noise
+    c.knob[1] = 0.8f;
     c.knob[4] = 1.0f;
     c.toggle[1] = t;
-    const auto in = host::Sine(200.0f, 0.2f, 2.0f);
-    const auto wet = Wet(in, host::RunEffect(fx, in, c));
-    double e = 0;
-    for (size_t i = size_t(kSr); i < wet.size(); ++i) e += wet[i] * wet[i];
-    const float rms_db = 10 * std::log10(e / (wet.size() - kSr) + 1e-30);
-    std::printf("    hiss toggle %d: %.1f dBFS\n", int(t), rms_db);
-    if (t == Toggle::Middle) CHECK(rms_db < -120.0f);
-    else CHECK(rms_db > -42.0f && rms_db < -28.0f);
+    fx::Controls quiet = c;
+    quiet.toggle[1] = Toggle::Middle;
+    fx::tape_echo::Effect ref;
+    ref.Init(kSr);
+    const auto a = Wet(in, host::RunEffect(fx, in, c));
+    const auto b = Wet(in, host::RunEffect(ref, in, quiet));
+    std::vector<float> d(a.size());
+    for (size_t i = 0; i < d.size(); ++i) d[i] = a[i] - b[i];
+    const float hiss = wet_db(d, 1.0f, 2.0f);
+    std::printf("    hiss level toggle %d: %.1f dBFS\n", int(t), hiss);
+    CHECK(hiss > -42.0f && hiss < -30.0f);
   }
 }
 

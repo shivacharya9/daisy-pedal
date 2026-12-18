@@ -14,10 +14,9 @@
 //                 saturates first, so loud repeats get softer, rounder
 //                 highs, the classic tape "glue".
 //   hysteresis    fx::Hysteresis (Jiles-Atherton magnetic model). The
-//                 Saturation knob raises the drive and lowers the
-//                 reversibility c (like under-biasing a deck): more
-//                 compression, odd harmonics, and the slight lag of the
-//                 hysteresis loop.
+//                 Saturation knob raises the drive: more compression,
+//                 odd harmonics, and the slight lag of the hysteresis
+//                 loop. Kept deliberately gentle, like real tape.
 //   de-emphasis   the matching -6 dB shelf.
 //
 // Lo-fi deck / vinyl (Toggle 3 down): dramatic and deliberately coloured.
@@ -45,32 +44,34 @@ namespace fx::tape_echo {
 class TapeSaturation {
  public:
   void Init(float sr) {
-    hyst_.Init(sr, 0.8f);
+    hyst_.Init(sr, kC);
     pre_.Set(Biquad::kHighShelf, 3000, 6.0, 0.7, sr);
     de_.Set(Biquad::kHighShelf, 3000, -6.0, 0.7, sr);
     dc_.Init(sr);
   }
   // amount 0..1 (smoothed by the caller).
   float Process(float x, float amount) {
-    // Drive -3 dB .. +18 dB; reversibility 0.85 (well biased) .. 0.45.
-    const float drive = 0.7f * FastExp2(3.5f * amount);
-    const float c = 0.85f - 0.4f * amount;
-    hyst_.SetReversibility(c);
-    // Gain staging. The model's gain depends on level: about 0.764 c for
-    // tiny signals, rising to roughly 0.29 + 0.41 c in the middle of its
-    // range before it saturates (measured with 1 kHz sines). Inside a
-    // feedback loop the *highest* gain is what matters: if any level came
-    // back louder than it went in, repeats would grow. So we divide by
-    // that peak gain. Quiet repeats then come back a little quieter at high
-    // settings (like an under-biased deck's grainy low end), and
-    // OutputMakeup() restores loudness for what you hear.
-    const float makeup = 1.0f / ((0.29f + 0.41f * c) * drive);
+    // Drive -4.4 dB .. +9.5 dB. Reversibility stays high (a well-biased
+    // deck): quiet signals pass cleanly and only loud ones saturate.
+    // Real tape is gentle: ~3% distortion at its rated level. The first
+    // version went to +18 dB and lowered c with the knob; on strummed
+    // chords that was fuzz, and since the loop re-saturates every repeat,
+    // the intermodulation piled up into a "crinkle".
+    const float drive = 0.6f * FastExp2(2.32f * amount);
+    // Gain staging: the model's gain is ~0.764 c for tiny signals and
+    // ~0.29 + 0.41 c mid-range before it saturates (1 kHz sines); at
+    // c = 0.85 both are ~0.65. Inside a feedback loop the *highest* gain is
+    // what matters, so divide by it: then no level can come back louder
+    // than it went in. OutputMakeup() restores loudness for what you hear.
+    const float makeup = 1.0f / (kPeakGain * drive);
     const float y = hyst_.Process(drive * pre_.Process(x));
     return dc_.Process(de_.Process(y * makeup));
   }
   // Gain for the echo you hear (see LofiSaturation::OutputMakeup).
   static float OutputMakeup(float amount) { return 1.0f + kTapeMakeup * amount; }
-  static constexpr float kTapeMakeup = 0.5f;  // +3.5 dB at full
+  static constexpr float kTapeMakeup = 0.3f;  // +2.3 dB at full
+  static constexpr float kC = 0.85f;  // reversibility (bias), see hysteresis.h
+  static constexpr float kPeakGain = 0.66f;  // max(0.764 c, 0.29 + 0.41 c), rounded up
 
  private:
   Hysteresis hyst_;

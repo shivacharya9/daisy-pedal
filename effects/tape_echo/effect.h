@@ -33,8 +33,9 @@
 //        long ones; flutter whose period fits the delay time exactly
 //        cancels. Real machines do this too.
 //    The speed ripple itself comes from transport.h, which models the
-//    machine's moving parts (reels, motor, pinch roller, capstan, scrape,
-//    splice, dropouts). Toggle 1 picks the machine; Knob 4 its condition.
+//    moving parts of a worn machine (reels, motor, pinch roller, capstan,
+//    random flutter, scrape, splice, belt slip, dropouts). Toggle 1 picks
+//    the machine; Knob 4 how worn it is.
 //
 // 2. Tape EQ on every pass: 45 Hz high-pass (repeats thin out a little
 //    each time), a head bump (+1 dB resonance whose pitch rises with
@@ -44,10 +45,11 @@
 // 3. Record head saturation (saturation.h): Toggle 3 picks clean / tape
 //    (magnetic hysteresis) / lo-fi deck and vinyl; Knob 6 sets how hard.
 //
-// 4. Hiss and crackle (noise.h), added to the echo output. Toggle 2 picks
-//    the hiss flavour, Knob 5 its level. Noise follows a gate: it fades in
-//    while you play and while echoes ring, and fades out ~2 s after
-//    everything is quiet, so the pedal is silent on the board when idle.
+// 4. Hiss and crackle (noise.h), on the repeats only. Toggle 2 picks the
+//    hiss flavour, Knob 5 its level. The noise rides with the echoes: it
+//    is scaled by Repeats volume, sounds while repeats are playing, and
+//    fades ~0.3 s after the last one. The dry signal stays clean, and an
+//    idle pedal is silent.
 //
 // Footswitch 1: tap tempo (quarter notes), and hold for infinite repeats
 // (the repeats self-oscillate while held, like the El Capistan's tap hold).
@@ -86,7 +88,7 @@ class Effect final : public EffectBase {
         {"Repeats volume (0 to 100%)", "How many repeats (1 to self-oscillation)",
          "Time (50 ms to 1.5 s, glides like a motor)", "Wow & flutter amount",
          "Hiss level", "Saturation amount"},
-        {"Machine: up=studio deck mid=worn tape echo down=old cassette",
+        {"Machine: up=worn tape echo mid=worn reel-to-reel down=worn cassette deck",
          "Hiss: up=reel tape mid=off down=cassette + hum",
          "Saturation: up=tape mid=off down=lo-fi deck / vinyl"},
         "Tap tempo; hold for infinite repeats",
@@ -126,9 +128,9 @@ class Effect final : public EffectBase {
     // the flip doesn't click in the repeats.
     for (auto& w : sat_w_) w.Init(sr_, 15.0f, 0.0f);
     sat_w_[1].Snap(1.0f);  // start clean until SetControls() says otherwise
-    gate_.Init(sr_, 300.0f, 0.0f);
+    gate_.Init(sr_, 100.0f, 0.0f);
     gate_hold_ = 0;
-    env_ = 0.0f;
+    gate_hold_len_ = size_t(0.3f * sr_);
     echo_env_ = 0.0f;
     held_samples_ = 0;
     held_ = false;
@@ -138,7 +140,7 @@ class Effect final : public EffectBase {
     eq_hz_ = 0.0f;
     dull_.Reset();
     dull_.SetCutoff(1500.0f, sr_);
-    UpdateTapeEq(t0, kStudio.bandwidth_hz);
+    UpdateTapeEq(t0, kTapeEcho.bandwidth_hz);
   }
 
   void SetControls(const Controls& c) override {
@@ -168,9 +170,9 @@ class Effect final : public EffectBase {
     // Wow & flutter: squared-ish taper, because small amounts matter most.
     wow_.SetTarget(c.knob[3] * std::sqrt(c.knob[3]));
     switch (c.toggle[0]) {
-      case Toggle::Up: spec_ = &kStudio; break;
-      case Toggle::Middle: spec_ = &kWornEcho; break;
-      case Toggle::Down: spec_ = &kOldCassette; break;
+      case Toggle::Up: spec_ = &kTapeEcho; break;
+      case Toggle::Middle: spec_ = &kReelDeck; break;
+      case Toggle::Down: spec_ = &kCassette; break;
     }
 
     // Hiss: off at 0, then -72 to -36 dBFS RMS.
@@ -207,6 +209,7 @@ class Effect final : public EffectBase {
     // far wider than any real machine's, so keep their rates plausible).
     const float speed_ratio = Clamp(std::sqrt(0.35f * v0_), 0.5f, 2.0f);
     transport_.Set(*spec_, speed_ratio, delay_s, n);
+    gate_hold_len_ = size_t((0.3f + 1.2f * delay_s) * sr_);
     UpdateTapeEq(delay_s, transport_.Spec().bandwidth_hz);
 
     const double size = double(size_);
@@ -258,11 +261,15 @@ class Effect final : public EffectBase {
       g_tape[write_] = FlushDenormal(SoftLimit(rec, 0.8f));
       if (++write_ >= size_) write_ = 0;
 
-      // --- noise gate for hiss/crackle -----------------------------------
-      const float a = std::fmax(std::fabs(dry), std::fabs(echo));
-      env_ = std::fmax(a, env_ * 0.9999f);
-      echo_env_ += 0.002f * (std::fabs(echo) - echo_env_);
-      if (env_ > 1e-3f) gate_hold_ = size_t(2.0f * sr_);
+      // --- hiss and crackle, on the repeats only -------------------------
+      // The noise belongs to the echo, not the dry signal: it plays while
+      // repeats are sounding, is scaled by Repeats volume with them, and
+      // fades ~0.3 s after the last audible repeat. The hold bridges the
+      // silent gap between one repeat and the next, so the hiss doesn't
+      // chop on and off with each echo.
+      const float ae = std::fabs(echo);
+      echo_env_ += 0.002f * (ae - echo_env_);
+      if (ae > 1e-3f) gate_hold_ = gate_hold_len_;
       else if (gate_hold_ > 0) --gate_hold_;
       gate_.SetTarget(gate_hold_ > 0 ? 1.0f : 0.0f);
       const float gate = gate_.Next();
@@ -273,7 +280,7 @@ class Effect final : public EffectBase {
       // on what feeds back (that would make the loop gain > 1).
       const float makeup = w_clean + w_tape * TapeSaturation::OutputMakeup(amt) +
                            w_lofi * LofiSaturation::OutputMakeup(amt);
-      const float wet = mix_.Next() * makeup * echo + noise;
+      const float wet = mix_.Next() * (makeup * echo + noise);
       out_l[i] = SoftLimit(in_l[i] + wet);
       out_r[i] = SoftLimit(in_r[i] + wet);
     }
@@ -335,7 +342,7 @@ class Effect final : public EffectBase {
   double tape_len_ = 1.0;  // tape between the heads, in head spacings
   float log_v_ = 0.0f, log_v_target_ = 0.0f, v0_ = 1.0f;
 
-  const MachineSpec* spec_ = &kStudio;
+  const MachineSpec* spec_ = &kTapeEcho;
   Transport transport_;
   TapTempo tap_;
   TapeSaturation tape_sat_;
@@ -348,8 +355,8 @@ class Effect final : public EffectBase {
 
   Smoothed mix_, feedback_, wow_, reel_gain_, cas_gain_, crackle_amt_, sat_amt_, gate_;
   Smoothed sat_w_[3];
-  size_t gate_hold_ = 0;
-  float env_ = 0.0f, echo_env_ = 0.0f;
+  size_t gate_hold_ = 0, gate_hold_len_ = 0;
+  float echo_env_ = 0.0f;
   bool held_now_ = false, held_ = false, first_controls_ = true;
   size_t held_samples_ = 0;
 };
