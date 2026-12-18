@@ -3,7 +3,7 @@
 **The finished polyphonic octave pedal.** It plays your guitar together
 with up to four octave voices (one and two octaves down, one and two
 octaves up), works on chords as well as single notes, and adds a Leslie
-or doubling chorus and an "aging" stage on top. This is version 16 of a
+or doubling chorus and an "aging" stage on top. This is version 17 of a
 long comparison: the `dev/octave/` folder holds the experiments
 that led here (see [dev/octave/README.md](../../dev/octave/README.md)).
 
@@ -89,6 +89,9 @@ the sub muddy.
 
 - **Octave up**: double each band's angle: y^2 / |y| (squaring doubles
   the angle; dividing by |y| keeps the level). The real part is the sound.
+  Each band first undoes its filter's phase at the note's frequency, so
+  neighbouring bands add in step from the start (v17's fast up: about
+  twice as fast as the Terrarium's; see Latency).
 - **Two up**: double it again: y^4 / |y|^3. Only bands up to 600 Hz are
   used, because the result must stay below 4 kHz (half of 8 kHz); it
   goes back to 48 kHz through a wider interpolator
@@ -179,16 +182,26 @@ RMS window; plucked tone with harmonics; the dry signal has none):
 | Voice | Low E (82 Hz) | A (110 Hz) | A (220 Hz) | A (440 Hz) |
 | --- | --- | --- | --- | --- |
 | Octave down | 28 ms | 22 ms | 15 ms | 14 ms |
-| Octave up | 78 ms | 69 ms | 57 ms | 41 ms |
+| Octave up | 31 ms | 30 ms | 25 ms | 21 ms |
 | Two down | 45 ms | 40 ms | 21 ms | 13 ms |
 | Two up | 40 ms | 38 ms | 33 ms | 26 ms |
 
 The sound starts earlier than these numbers: this is when it is half
 up. Narrow bass bands take longer to ring up (that is the physics of a
 narrow filter), and the fixed 125 Hz sub high-pass makes low E's sub
-start softer. The octave up is the slowest voice; `octave_terrarium`'s
-"fast up" mode (per-band phase correction, about twice as fast) is the
-obvious next step if that bothers you.
+start softer.
+
+**Fast octave up (v17).** The Terrarium's octave up took 41-78 ms. A
+partial reaches several neighbouring bands, each shifting it by its own
+filter phase; doubling doubles those shifts, so the bands' octaves only
+add in step once the filters have fully rung up. Each band now measures
+its frequency (the averaged one-sample turn of its arrow) and rotates its
+output back by its filter's phase there before doubling (the idea of
+`dev/octave/octave_terrarium`'s "fast up" mode). The Terrarium port
+averaged over 2 ms, which here made chords 3-7 dB rougher; a 64 ms
+average is just as fast (only the turn's direction is used) and measured
+cleanest: recording -13.4 -> -14.0 dB, chords E5 / G / Am -19.9 / -18.1 /
+-18.1 -> -28.1 / -17.5 / -20.6 dB.
 
 ## CPU and memory on the Seed3
 
@@ -198,9 +211,9 @@ flags as the firmware) under an emulator, per 1 ms block (48 samples,
 
 | Setting | Instructions per block | Estimated load |
 | --- | --- | --- |
-| Octave down + up | 205k | 45-60% |
-| + Leslie | 218k | 50-65% |
-| Everything on (4 voices, Leslie, vintage EQ) | 270k | 60-80% |
+| Octave down + up | 221k | 50-65% |
+| + Leslie | 234k | 50-65% |
+| Everything on (4 voices, Leslie, vintage EQ) | 287k | 62-83% |
 
 The range covers how well the core pairs instructions and how much
 memory waits; the estimate is good to roughly ±20%. What keeps it down:
@@ -343,7 +356,6 @@ On the recording, two up to 875 Hz puts 99.9% of its energy below
   strings get no two-up.
 - Where two partials share one band (a detuned unison, very close bass
   notes) no per-band method can separate them; the sound gets rougher.
-- The octave up takes 40-80 ms to reach half level (see Latency).
 - The organ comparison uses modelled organ voices and synthetic chords.
   It tells you which direction to move the EQ, but your ears decide.
 

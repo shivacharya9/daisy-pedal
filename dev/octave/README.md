@@ -11,7 +11,7 @@ make render EFFECT=octave_terrarium IN=my_di.wav ARGS='--k2 1 --k3 0.85'
 make firmware EFFECT=octave_sub      # the firmware also looks in dev/*/
 ```
 
-The development ran from 15 to 17 December 2026 as a conversation
+The development ran from 15 to 18 December 2026 as a conversation
 between Shiv (listening, choosing) and Claude (research, code,
 measurements). This page lists each version: what it tried, what Shiv
 heard, what the numbers said, and what we learned.
@@ -64,7 +64,8 @@ heard, what the numbers said, and what we learned.
 | v13 | `octave_sub` | Finer bass bands, sign lock, band gate (A); + envelope (B); + compressor and tube (C) | 0-4 dB cleaner than the Terrarium on chords. **Shiv: C sounds best** |
 | v14 | (became `effects/octave`) | Organ-matched sub EQ (pre + post), two octaves up and down | Low mids lighter. Two down as clean as the Terrarium's and faster |
 | v15 | same | Per-band harmonics instead of the tube | Removed the "crinkle". **Shiv: much better** |
-| v16 | `effects/octave` | Shiv's panel, Leslie / doubling chorus, aging; Seed3 headroom work | The finished effect |
+| v16 | `effects/octave` | Shiv's panel, Leslie / doubling chorus, aging; Seed3 headroom work | Shiv's layout |
+| v17 | `effects/octave` | Fast octave up: per-band filter phase undone before doubling, 64 ms frequency average | Up twice as fast (low E 78 -> 31 ms) and slightly cleaner. **Shiv: good.** The finished effect |
 
 ## What we learned
 

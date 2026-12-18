@@ -1,4 +1,4 @@
-// octave: the finished polyphonic octave pedal (version 16 of the
+// octave: the finished polyphonic octave pedal (version 17 of the
 // comparison; the experiments are in dev/octave/, with the whole story in
 // dev/octave/README.md). Read README.md here first for the controls and
 // the algorithm step by step; this header explains the pieces in code
@@ -16,7 +16,9 @@
 //   - v15: the tube replaced by per-band harmonics (below);
 //   - v16: Shiv's panel, and a Leslie / doubling chorus (Toggle 1) and
 //     aging (Toggle 2) after the octaves: core/fx/leslie.h, doubler.h,
-//     aging.h.
+//     aging.h;
+//   - v17: a fast octave up (each band's filter phase undone before
+//     doubling; see FAST OCTAVE UP in OctaveStep).
 //
 // PER-BAND HARMONICS (v15). Shiv heard "crinkling" in the sub. Turning
 // the v13C stages off one by one, on their recording, showed the tube was
