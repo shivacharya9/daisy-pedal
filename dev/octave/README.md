@@ -65,7 +65,8 @@ heard, what the numbers said, and what we learned.
 | v14 | (became `effects/octave`) | Organ-matched sub EQ (pre + post), two octaves up and down | Low mids lighter. Two down as clean as the Terrarium's and faster |
 | v15 | same | Per-band harmonics instead of the tube | Removed the "crinkle". **Shiv: much better** |
 | v16 | `effects/octave` | Shiv's panel, Leslie / doubling chorus, aging; Seed3 headroom work | Shiv's layout |
-| v17 | `effects/octave` | Fast octave up: per-band filter phase undone before doubling, 64 ms frequency average | Up twice as fast (low E 78 -> 31 ms) and slightly cleaner. **Shiv: good.** The finished effect |
+| v17 | `effects/octave` | Fast octave up: per-band filter phase undone before doubling, 64 ms frequency average | Up twice as fast (low E 78 -> 31 ms) and slightly cleaner. **Shiv: good.** |
+| v18 | `effects/octave` | "Transposed guitar" EQ on Toggle 3 up: per-voice EQ that puts the guitar's fixed (pickup/body) response back where a played note would have it | Replaces v13C's sub EQ on that position. The finished effect |
 
 ## What we learned
 

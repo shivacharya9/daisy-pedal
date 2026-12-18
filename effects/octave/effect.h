@@ -50,8 +50,9 @@
 //     (above ~1.1 kHz), which an organ note doesn't have and which only
 //     add fizz. (In v14 it also kept them out of the tube, where they
 //     would intermodulate; v15's per-band harmonics can't do that.)
-// Toggle 3 (Toggle 2 before v16): up = v13C as Shiv heard it, middle =
-// organ EQ (post only), down = organ EQ (pre + post).
+// Toggle 3 (Toggle 2 before v16): up = "transposed guitar" EQ on every
+// octave voice (v18; v13C's sub EQ before), middle = organ EQ (post
+// only), down = organ EQ (pre + post).
 //
 // TWO OCTAVES DOWN: halving the sub's angle again (the Terrarium's
 // "down2"). It has a four-way ambiguity (x1, xi, x-1, x-i), so the sign
@@ -103,13 +104,8 @@ constexpr float kFineDensity = 1.5f;
 constexpr float kUp2TopHz[3] = {875.0f, 600.0f, 400.0f};
 constexpr float kUp2LowPassHz[3] = {700.0f, 480.0f, 320.0f};
 
-// Toggle 3 up: v13C's sub EQ as heard (v12 bass voicing + half of the
-// Terrarium shelves, which applied to everything in v13 on Toggle 1 middle).
-constexpr EqStage kV13Voicing[] = {
-    {Biquad::kHighPass, 45.0f, 0.0f, 0.7071f}, {Biquad::kPeak, 58.0f, -4.0f, 1.0f},
-    {Biquad::kPeak, 110.0f, 2.0f, 1.0f},       {Biquad::kPeak, 500.0f, 6.0f, 0.8f},
-    {Biquad::kHighShelf, 140.0f, -5.5f, 0.7071f}, {Biquad::kLowShelf, 160.0f, 2.5f, 0.7071f},
-};
+// (Toggle 3 up was v13C's sub EQ until v17: the v12 bass voicing plus
+// half of the Terrarium shelves; it is in dev/octave/octave_sub.)
 // Toggle 3 middle: organ match, post-octave only. Measured flat (no EQ),
 // v13C's sub already sits within +-1.6 dB of the organ notes from 63 to
 // 800 Hz; v12's voicing plus the Terrarium's half shelves were what made
@@ -137,6 +133,50 @@ constexpr EqStage kOrganPrePost[] = {
 // v13C's level on the test recording, so Toggle 3 compares tone, not level.
 constexpr float kOrganPrePostGainDb = 1.8f;
 
+// Toggle 3 up (v18): "transposed guitar" EQ, one per octave voice. Goal:
+// sound like a guitar PLAYED an octave (or two) higher or lower, not like
+// the same guitar with its whole spectrum slid up or down.
+//
+// A guitar note's harmonic levels come from two kinds of things:
+//   s(k): the string and the pluck, which depend on the harmonic NUMBER k
+//         (they move with the pitch, so octaving already keeps them right);
+//   b(F): the pickup and the instrument's fixed responses, which depend on
+//         the absolute FREQUENCY F (a guitar played higher keeps them where
+//         they are, but octaving moves them by the octave).
+// We fitted dB(k, F) = s(k) + b(F) + note level to ~1000 notes (11,600
+// partials) found in Shiv's recording. A voice that moves partials by a
+// ratio R then needs G(F) = b(F) - b(F / R) to put b back where a played
+// note would have it. (The fit can't tell a tilt in b from a tilt in s,
+// but a tilt only changes G by a constant, i.e. the voice's level.) The
+// curves were smoothed over half an octave, applied at 60% strength (the
+// fit is noisiest at the ends) and fitted with these biquads; the fits
+// are within 0.3-0.6 dB RMS. In words: the up voices keep more of their
+// lows and lose some honk at 0.5-2 kHz; the down voices lose boom below
+// ~100 Hz and gain body at 200-600 Hz, like a baritone guitar rather than
+// a bass or an organ.
+constexpr EqStage kTransposedUp1[] = {
+    {Biquad::kLowShelf, 144.0f, 10.0f, 0.56f},
+    {Biquad::kPeak, 833.0f, -3.8f, 0.84f},
+};
+constexpr EqStage kTransposedUp2[] = {
+    {Biquad::kLowShelf, 376.0f, 10.0f, 0.73f},
+    {Biquad::kPeak, 1083.0f, -3.1f, 0.74f},
+    {Biquad::kPeak, 1891.0f, -2.2f, 1.0f},
+};
+constexpr EqStage kTransposedDn1[] = {
+    {Biquad::kHighPass, 30.0f, 0.0f, 0.7071f},  // rumble guard
+    {Biquad::kLowShelf, 60.0f, -10.0f, 0.47f},
+    {Biquad::kPeak, 401.0f, 4.3f, 0.74f},
+};
+constexpr EqStage kTransposedDn2[] = {
+    {Biquad::kHighPass, 25.0f, 0.0f, 0.7071f},
+    {Biquad::kLowShelf, 83.0f, -8.4f, 0.69f},
+    {Biquad::kPeak, 350.0f, 7.9f, 0.4f},
+};
+// Level trims so each voice keeps v17's loudness on the test recording.
+constexpr float kTransposedUp1Db = -4.7f, kTransposedUp2Db = -4.7f;
+constexpr float kTransposedDn1Db = -0.4f, kTransposedDn2Db = -1.1f;
+
 class Effect final : public EffectBase {
  public:
   const EffectInfo& Info() const override {
@@ -149,7 +189,7 @@ class Effect final : public EffectBase {
          "Two octaves up level (unity at noon)"},
         {"Effect: up=Leslie mid=none down=doubling chorus",
          "Aging: up=vintage EQ (band-pass) mid=normal down=mild hiss",
-         "Sub EQ: up=v13C as heard mid=organ match, post-octave only down=organ match, pre + post"},
+         "Octave EQ: up=transposed guitar (all 4 voices) mid=organ match sub, post-octave down=organ match sub, pre + post"},
         "Leslie speed: press to switch fast (tremolo) / slow (chorale)",
         0.3f,
     };
@@ -220,13 +260,20 @@ class Effect final : public EffectBase {
     // (v15's noon), half Terrarium shelves on the up voices (v15's middle),
     // two-up input to 600 Hz (v15's middle).
     high_pass_.SetTarget(0.5f);
-    if (up_eq_mode_ < 0) {
-      // The Terrarium's octave EQ at half strength, on the up voices only.
-      up_eq_mode_ = 1;
-      const EqStage up[] = {{Biquad::kHighShelf, 140.0f, -5.5f, 0.7071f},
-                            {Biquad::kLowShelf, 160.0f, 2.5f, 0.7071f}};
-      up_eq_.Set(up, 2, fs_);
-      up2_eq_.Set(up, 2, fs_);
+    // Up voices: the Terrarium's octave EQ at half strength, except on
+    // Toggle 3 up, where every voice gets its "transposed guitar" EQ.
+    const int up_eq = c.toggle[2] == Toggle::Up ? 0 : 1;
+    if (up_eq != up_eq_mode_) {
+      up_eq_mode_ = up_eq;
+      if (up_eq == 0) {
+        up_eq_.Set(kTransposedUp1, 2, fs_, kTransposedUp1Db);
+        up2_eq_.Set(kTransposedUp2, 3, fs_, kTransposedUp2Db);
+      } else {
+        const EqStage up[] = {{Biquad::kHighShelf, 140.0f, -5.5f, 0.7071f},
+                              {Biquad::kLowShelf, 160.0f, 2.5f, 0.7071f}};
+        up_eq_.Set(up, 2, fs_);
+        up2_eq_.Set(up, 2, fs_);
+      }
     }
     if (up2_mode_ < 0) {
       // Two octaves up: the Terrarium bands up to the top frequency, with
@@ -243,9 +290,11 @@ class Effect final : public EffectBase {
     if (sub_eq != sub_eq_mode_) {
       sub_eq_mode_ = sub_eq;
       sub_eq_.Reset();
-      if (sub_eq == 0)
-        sub_eq_.Set(kV13Voicing, int(sizeof(kV13Voicing) / sizeof(EqStage)), fs_);
-      else if (sub_eq == 1)
+      dn2_eq_.Reset();
+      if (sub_eq == 0) {
+        sub_eq_.Set(kTransposedDn1, 3, fs_, kTransposedDn1Db);
+        dn2_eq_.Set(kTransposedDn2, 3, fs_, kTransposedDn2Db);
+      } else if (sub_eq == 1)
         sub_eq_.Set(kOrganPost, int(sizeof(kOrganPost) / sizeof(EqStage)), fs_);
       else
         sub_eq_.Set(kOrganPrePost, int(sizeof(kOrganPrePost) / sizeof(EqStage)), fs_, kOrganPrePostGainDb);
@@ -527,7 +576,10 @@ class Effect final : public EffectBase {
     want_dn2_ = level_[2].Target() > 0.0f || level_[2].Value() > 1e-6f;
     want_up2_ = level_[3].Target() > 0.0f || level_[3].Value() > 1e-6f;
 
-    const float sub = sub_eq_.Process(level_[0].Next() * dn1 + level_[2].Next() * dn2);
+    // Toggle 3 up gives two down its own EQ; otherwise both subs share one.
+    const float l0 = level_[0].Next(), l2 = level_[2].Next();
+    const float sub = sub_eq_mode_ == 0 ? sub_eq_.Process(l0 * dn1) + dn2_eq_.Process(l2 * dn2)
+                                        : sub_eq_.Process(l0 * dn1 + l2 * dn2);
     up2_out_ = FlushDenormal(up2_eq_.Process(level_[3].Next() * up2));
     return FlushDenormal(up_eq_.Process(level_[1].Next() * up) + sub);
   }
@@ -664,7 +716,7 @@ class Effect final : public EffectBase {
   int fine_count_ = 0, first_main_ = 0, sub_count_ = 0, up2_count_ = 0;
   Smoothed level_[4];  // down, up, down2, up2
   Smoothed dry_, high_pass_;
-  EqChain up_eq_, up2_eq_, sub_eq_;
+  EqChain up_eq_, up2_eq_, sub_eq_, dn2_eq_;
   Env env_;
   Amp amp_[2];
   float up2_out_ = 0.0f;

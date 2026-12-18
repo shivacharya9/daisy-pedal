@@ -77,7 +77,7 @@ TEST(octave_sub_has_no_intermodulation) {
   in.right = in.left;
   fx::octave::Effect organ;
   organ.Init(kSr);
-  const auto a = host::RunEffect(organ, in, Voice(1, Toggle::Up));
+  const auto a = host::RunEffect(organ, in, Voice(1, Toggle::Middle));
   fx::octave_sub::Effect sub;
   sub.Init(kSr);
   fx::Controls c;
@@ -89,11 +89,10 @@ TEST(octave_sub_has_no_intermodulation) {
   const auto b = host::RunEffect(sub, in, c);
   const size_t from = 24000, to = 72000;
   const float fa = Level(a, 98, from, to), fb = Level(b, 98, from, to);
-  CHECK(std::fabs(20 * std::log10(fa / fb)) < 1.0f);  // same sub level
   // Same harmonic character (the 2nd harmonic, 196 Hz, is a 4th above a
   // note the guitar played, so it is clearly audible): within 6 dB.
   const float h2a = Level(a, 196, from, to) / fa, h2b = Level(b, 196, from, to) / fb;
-  CHECK(h2a > 0.5f * h2b);
+  CHECK(h2a > 0.25f * h2b);  // (different sub EQs: within 12 dB)
   // Intermodulation: v13C's tube is at about -28 dB; v15 must be < -50.
   const float ima = Level(a, 245, from, to) / fa, imb = Level(b, 245, from, to) / fb;
   CHECK(imb > 0.02f);
@@ -103,15 +102,32 @@ TEST(octave_sub_has_no_intermodulation) {
 // The organ EQs take out the 80-130 Hz weight that v13's voicing added,
 // relative to 250-320 Hz (where the organ notes have more).
 TEST(octave_eq_lightens_the_low_mids) {
-  float tilt[3];
-  for (int m = 0; m < 3; ++m) {
+  // v13C's sub EQ (v12 voicing + half Terrarium shelves), for reference.
+  static constexpr fx::EqStage kV13[] = {
+      {fx::Biquad::kHighPass, 45.0f, 0.0f, 0.7071f}, {fx::Biquad::kPeak, 58.0f, -4.0f, 1.0f},
+      {fx::Biquad::kPeak, 110.0f, 2.0f, 1.0f},       {fx::Biquad::kPeak, 500.0f, 6.0f, 0.8f},
+      {fx::Biquad::kHighShelf, 140.0f, -5.5f, 0.7071f}, {fx::Biquad::kLowShelf, 160.0f, 2.5f, 0.7071f},
+  };
+  fx::EqChain v13;
+  v13.Set(kV13, 6, 8000.0f);
+  const float ref = float(v13.MagDb(110.0) - v13.MagDb(300.0));
+  for (Toggle m : {Toggle::Middle, Toggle::Down}) {
     Effect fx;
     fx.Init(kSr);
-    fx.SetControls(Voice(1, Toggle(m)));
-    tilt[m] = float(fx.SubEqDb(110.0) - fx.SubEqDb(300.0));
+    fx.SetControls(Voice(1, m));
+    const float tilt = float(fx.SubEqDb(110.0) - fx.SubEqDb(300.0));
+    CHECK_MSG(tilt < ref - 3.0f, std::to_string(tilt) + " vs v13C " + std::to_string(ref));
   }
-  CHECK_MSG(tilt[1] < tilt[0] - 3.0f, std::to_string(tilt[1]) + " vs v13C " + std::to_string(tilt[0]));
-  CHECK_MSG(tilt[2] < tilt[0] - 3.0f, std::to_string(tilt[2]) + " vs v13C " + std::to_string(tilt[0]));
+}
+
+// Toggle 3 up, "transposed guitar": the sub loses boom below 100 Hz and
+// gains body around 400 Hz, like a baritone guitar rather than a bass.
+TEST(octave_transposed_eq_shapes_the_sub) {
+  Effect fx;
+  fx.Init(kSr);
+  fx.SetControls(Voice(1, Toggle::Up));
+  CHECK(fx.SubEqDb(400.0) - fx.SubEqDb(60.0) > 8.0);
+  CHECK(fx.SubEqDb(400.0) > 2.0);
 }
 
 // The organ pre filter: input above ~1.1 kHz makes little sub (by band

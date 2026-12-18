@@ -28,7 +28,7 @@ make render IN=my_di.wav ARGS='--k1 1 --k3 0.85 --t1 up'   # hear it on a laptop
 | Knob 6 | Two octaves up level | 0 to 200%, unity at noon |
 | Toggle 1 | Effect | up = Leslie, middle = none, down = doubling chorus |
 | Toggle 2 | Aging | up = vintage EQ (band-pass), middle = normal, down = mild hiss |
-| Toggle 3 | Sub EQ (both down voices) | up = v13C (bass voicing: punchier lows), middle = organ match (nearly flat), down = organ match, pre + post (lighter low mids, more definition) |
+| Toggle 3 | Octave EQ | up = **transposed guitar**: each of the 4 octave voices gets its own EQ so it sounds like a guitar played 1-2 octaves higher/lower (v18, see below), middle = organ match on the subs (nearly flat), down = organ match on the subs, pre + post (lighter low mids, more definition) |
 | Footswitch 1 | Leslie speed | press: fast (tremolo) / slow (chorale). Starts fast |
 | Footswitch 2 | The pedal's, not the effect's | hold 0.5 s = bypass; tap = next effect (reserved for the multi-effect build) |
 
@@ -131,7 +131,7 @@ to 15):
 5. **Compressor** (3:1, 5 ms attack, 120 ms release): evens out the
    sub's level, like a bass player's compressor.
 6. **Sub EQ** (Toggle 3): voiced by comparing the sub with organ bass
-   notes (details below).
+   notes (middle and down), or "transposed guitar" (up; details below).
 
 ### 4. Effects stage
 
@@ -304,6 +304,41 @@ pre + post EQ.
   rebuilds definition from the harmonics of the sub notes themselves:
   +6.5 dB at 750 Hz, -2.5 dB at 100 and 300 Hz, and +1.8 dB overall to
   match v13C's level.
+
+### Transposed-guitar EQ (Toggle 3 up, v18)
+
+Goal: make each octave voice sound like a guitar **played** an octave (or
+two) higher or lower, rather than the same guitar slid up or down.
+
+A guitar note's harmonic levels come from two things:
+- **s(k)**, the string and the pluck. They depend on the harmonic number
+  k, so they move with the pitch, and octaving already keeps them right.
+- **b(F)**, the pickup, body and amp. They depend on the absolute
+  frequency F. A guitar played higher keeps them where they are, but
+  octaving moves them by the octave, so an octave up sounds "small and
+  honky" and an octave down sounds "boomy and dull".
+
+We fitted dB(k, F) = s(k) + b(F) + note level to about 1000 notes (11,600
+partials) found in Shiv's recording. A voice that multiplies frequencies
+by R then needs G(F) = b(F) - b(F / R) to put b back. The fit can't tell
+a tilt in b from a tilt in s, but a tilt only changes a voice's level, and
+each voice is trimmed to keep v17's loudness anyway. The curves were
+smoothed over half an octave, used at 60% strength (the fit is noisiest at
+the ends of the range) and matched with 2-3 biquads per voice (0.3-0.6 dB
+RMS error):
+
+| Voice | EQ | Trim |
+|---|---|---|
+| One up | low shelf 144 Hz +10 dB, peak 833 Hz -3.8 dB | -4.7 dB |
+| Two up | low shelf 376 Hz +10 dB, peaks 1.08 kHz -3.1 dB and 1.9 kHz -2.2 dB | -4.7 dB |
+| One down | high-pass 30 Hz, low shelf 60 Hz -10 dB, peak 400 Hz +4.3 dB | -0.4 dB |
+| Two down | high-pass 25 Hz, low shelf 83 Hz -8.4 dB, peak 350 Hz +7.9 dB | -1.1 dB |
+
+In words: the up voices keep more of their body and lose honk at 0.5-2
+kHz; the down voices lose boom below 100 Hz and gain body at 200-600 Hz,
+more like a baritone guitar than a bass or an organ. In this mode the two
+down voices get separate EQs (one extra EQ chain; the other modes share
+one). It replaces v13C's sub EQ, which had been on Toggle 3 up.
 
 ### Two octaves
 
