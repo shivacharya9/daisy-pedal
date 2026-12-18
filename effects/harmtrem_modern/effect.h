@@ -5,11 +5,14 @@
 // what reviewers praise in them:
 //   - a smooth crossover with no tone loss when the effect is subtle,
 //   - an even level (it should swirl, not pump),
-//   - shape control from soft to choppy, and tap tempo,
+//   - shape control (sine to triangle), a bass/treble phase control that
+//     goes all the way to a plain tremolo, and tap tempo,
 //   - stereo that moves around the room instead of just doubling,
 //   - optional vintage warmth (Toggle 1 voicings).
 //
-// Panel: K1 rate, K2 depth, K3 crossover, K4 level, K5 shape, K6 softness.
+// Panel (Shiv's layout): K1 level, K2 depth, K3 shape (sine > triangle),
+// K4 phase (180 deg harmonic > 0 deg plain tremolo), K5 rate, K6 softness.
+// The crossover is set by the voicing (300 Hz warm/warmer, 474 Hz modern).
 // Toggle 1 voicing (up warm / middle modern / down warmer), Toggle 2
 // loudness (natural / half steady / steady), Toggle 3 bands and stereo
 // (2-band mono / 2-band stereo swap / 3-band wide). Footswitch 1: tap,
@@ -35,10 +38,16 @@
 //    (a) a broad, fixed low-mid scoop (up to -5.5 dB, a wide bell centred on
 //        the crossover), like the gap between the vintage RC filters;
 //    (b) the bass swinging deeper than the treble: the treble's swing is
-//        scaled by 0.85, like the vintage circuit's imperfect LFO inverter,
-//        and the overall swing grows by up to 30%, so at high depth the
-//        bands dip sharply (the triode "throb");
-//    (c) a lopsided LFO, bent like the tube phase-shift oscillator;
+//        0.85x the bass's, like the vintage circuit's imperfect LFO
+//        inverter, and the overall swing grows by up to 50%, so at high
+//        depth the bands dip sharply (the triode "throb"). With Depth 0.7
+//        the treble's sweep (its highest and lowest level, measured above
+//        1 kHz on guitar-1.wav) matches harmtrem_vintage at stock within
+//        0.1 dB;
+//    (c) separate LFO shapes for the bands: the treble's LFO is a quarter
+//        of the way from the bass's shape to a triangle (with Shape at 0:
+//        a pure sine on the bass, a mostly-sine on the treble with
+//        straighter sides and slightly sharper turns);
 //    (d) gentle tube saturation on each band (rounded peaks, a little
 //        even-order warmth on loud chords);
 //    (e) a moving notch: an allpass rotates the treble band's phase by up
@@ -46,11 +55,15 @@
 //        each time they pass through equal level (the "phasey" sweep).
 //    Middle = modern (Character 0). Up = warm: Character 0.8, the setting
 //    that came closest to harmtrem_vintage. Down = warmer: Character 1,
-//    plus the treble swinging only 0.7x as far as the bass, the bass band
+//    plus the treble swinging only ~0.66x as far as the bass, the bass band
 //    1.6 dB up and the treble 1.5 dB down, and some built-in softness.
 //    Switching glides over 30 ms, so it doesn't click.
 //
-// 4. Softness (Knob 6) rounds the bottom of each dip; see Gain().
+// 4. Shape (Knob 3) crossfades sine -> triangle; Softness (Knob 6) rounds
+//    the bottom of each dip (see Gain()). Phase (Knob 4) slides the treble
+//    LFO from opposite the bass (harmonic tremolo) to in step with it,
+//    where both bands rise and fall together: an ordinary tremolo with the
+//    same voicing.
 //
 // 5. Three-band mode (Toggle 3 down). An extra split gives low / mid /
 //    high bands driven by three LFO copies 120 degrees apart, so the
@@ -61,7 +74,8 @@
 // 6. Steady loudness (Toggle 2): a loudness model (equal-loudness
 //    weighting plus Zwicker's power^0.3 per band) predicts how loud the
 //    mix sounds at each instant and an overall gain cancels the wobble;
-//    see LoudnessCompensation().
+//    see LoudnessCompensation(). It fades out as Knob 4 turns towards a
+//    plain tremolo, whose volume pulse is the point.
 //
 // Stereo: in mono-in builds both outputs share one set of filters (the
 // inputs are the same signal), so stereo costs only a second set of gains.
@@ -84,15 +98,16 @@ class Effect final : public EffectBase {
         "harmtrem_modern",
         "Modern harmonic tremolo: Linkwitz-Riley split, equal-power swirl, "
         "shape morph, stereo, 2 or 3 bands.",
-        {"Rate (0.5 to 12 Hz)", "Depth (0 to 100%)",
-         "Crossover (150 to 1500 Hz)", "Level (-9 to +9 dB)",
-         "Shape (triangle > sine at noon > square)",
+        {"Level (-9 to +9 dB)", "Depth (0 to 100%)",
+         "Shape (sine > triangle)",
+         "Phase (bass vs treble: 180 deg harmonic > 0 deg plain tremolo)",
+         "Rate (0.5 to 12 Hz)",
          "Softness (0 = as voiced, up = rounder, gentler dips)"},
         {"Voicing: up=warm (brownface-matched) mid=modern down=warmer",
          "Loudness: up=natural mid=half steady down=steady (perceived)",
          "Bands/stereo: up=2-band mono mid=2-band stereo swap down=3-band "
          "rotating, wide stereo"},
-        "Tap tempo (move Knob 1 to go back to the knob); hold 1 s to cycle "
+        "Tap tempo (move Knob 5 to go back to the knob); hold 1 s to cycle "
         "the tap division 1/4 > 1/8 > triplet",
         0.0f,
     };
@@ -105,7 +120,8 @@ class Effect final : public EffectBase {
     depth_.Init(sr_, 20.0f, 0.5f);
     xover_hz_.Init(sr_, 30.0f, 474.0f);
     level_.Init(sr_, 20.0f, 1.0f);
-    shape_.Init(sr_, 30.0f, 0.5f);
+    shape_.Init(sr_, 30.0f, 0.0f);
+    sep_.Init(sr_, 30.0f, 0.5f);
     character_.Init(sr_, 30.0f, 0.0f);
     warmer_.Init(sr_, 30.0f, 0.0f);
     softness_.Init(sr_, 30.0f, 0.5f);
@@ -137,15 +153,20 @@ class Effect final : public EffectBase {
     // so remember the tap state from before it; if it does turn into a
     // 1 s hold, that press is taken back and the tempo is left alone.
     if (c.fs1_pressed) tap_before_press_ = tap_;
-    tap_.Tap(c.fs1_pressed, c.knob[0]);
+    tap_.Tap(c.fs1_pressed, c.knob[4]);
     held_ = c.fs1_held;
     rate_hz_.SetTarget(tap_.Active() ? tap_div_ * tap_.RateHz()
-                                     : MapExp(c.knob[0], 0.5f, 12.0f));
+                                     : MapExp(c.knob[4], 0.5f, 12.0f));
+    level_.SetTarget(MapDb(c.knob[0], -9.0f, 9.0f));
     depth_.SetTarget(MapLin(c.knob[1], 0.0f, 1.0f));
-    xover_hz_.SetTarget(MapExp(c.knob[2], 150.0f, 1500.0f));
-    level_.SetTarget(MapDb(c.knob[3], -9.0f, 9.0f));
-    shape_.SetTarget(MapLin(c.knob[4], 0.0f, 1.0f));
+    shape_.SetTarget(MapLin(c.knob[2], 0.0f, 1.0f));
+    // Knob 4: how far apart the bass and treble LFOs are, as a fraction of
+    // a cycle. Fully left 0.5 (180 deg, harmonic tremolo), fully right 0
+    // (both bands together: an ordinary volume tremolo).
+    sep_.SetTarget(MapLin(c.knob[3], 0.5f, 0.0f));
     softness_.SetTarget(MapLin(c.knob[5], 0.0f, 1.0f));
+    // The crossover is part of each voicing (there's no knob for it now).
+    xover_hz_.SetTarget(c.toggle[0] == Toggle::Middle ? kModernXoverHz : kWarmXoverHz);
     // Voicing presets. Character 0.8 is where the knob-matching against
     // harmtrem_vintage landed; "warmer" goes to 1 and adds more on top.
     // Both glide (30 ms), so flipping the toggle doesn't click.
@@ -184,13 +205,14 @@ class Effect final : public EffectBase {
       soft_now_ = Clamp(softness_.Next() + 0.35f * warm2_now_, 0.0f, 1.0f);
       const float depth = depth_.Next();
       const float shape = shape_.Next();
+      const float sep = sep_.Next();
       const float level = level_.Next();
       phase_ += rate_hz_.Next() / sr_;
       if (phase_ >= 1.0f) phase_ -= 1.0f;
       // Character: up to 30% more swing (past cut-off at high depth, for
       // the throb), and the treble swings less than the bass.
       char_now_ = character_.Value();
-      const float swing = depth * (1.0f + 0.3f * char_now_);
+      const float swing = depth * (1.0f + kWarmSwing * char_now_);
 
       float bl[3], br[3];
       Split(ch_[0], in_l[i], three, bl);
@@ -202,9 +224,14 @@ class Effect final : public EffectBase {
       float pr = phase_ + stereo_offset_;
       if (pr >= 1.0f) pr -= 1.0f;
       float gl[3], gr[3];
-      float yl = Mix(bl, phase_, swing, shape, three, gl);
-      float yr = Mix(br, pr, swing, shape, three, gr);
-      if (loud_now_ > 0.0f) {
+      float yl = Mix(bl, phase_, swing, shape, sep, three, gl);
+      float yr = Mix(br, pr, swing, shape, sep, three, gr);
+      // Steady loudness only cancels the wobble that comes from the bands
+      // trading places. As Knob 4 moves the bands into step, the volume
+      // pulse is the point (a plain tremolo), so the correction fades
+      // out with it: full at 180 deg, none at 0 deg.
+      steady_ = loud_now_ * 2.0f * sep;
+      if (steady_ > 0.0f) {
         // The loudness model needs logs and powers, so it runs every 8th
         // sample (6 kHz, far faster than any LFO) and a one-pole glide
         // fills in between.
@@ -271,21 +298,26 @@ class Effect final : public EffectBase {
 
   // Applies the band gains for one LFO phase and sums the bands.
   // Writes the band gains to g (the loudness model needs them).
-  float Mix(const float* b, float phase, float swing, float shape, bool three,
-            float* g) const {
+  //
+  // sep is the phase gap between neighbouring bands' LFOs in cycles (0.5 =
+  // opposite, 0 = together). The treble's LFO is a little more triangular
+  // than the bass's in the warm voicings (TrebleShape).
+  float Mix(const float* b, float phase, float swing, float shape, float sep,
+            bool three, float* g) const {
+    const float tshape = TrebleShape(shape);
     if (three) {
-      // Three LFO copies 120 degrees apart: low, mid, high.
-      float p1 = phase + (1.0f / 3.0f), p2 = phase + (2.0f / 3.0f);
-      if (p1 >= 1.0f) p1 -= 1.0f;
-      if (p2 >= 1.0f) p2 -= 1.0f;
-      g[0] = LowTilt() * Gain(1.0f + swing * Lfo(phase, shape));
-      g[1] = Gain(1.0f + swing * Lfo(p1, shape));
-      g[2] = HighTilt() * Gain(1.0f + TrebleSwing() * swing * Lfo(p2, shape));
+      // Three LFO copies, spaced 2/3 of sep apart: 120 degrees at the
+      // harmonic end, so the emphasis rotates low -> mid -> high.
+      const float p1 = Wrap(phase + (4.0f / 3.0f) * sep * 0.5f);
+      const float p2 = Wrap(phase + (4.0f / 3.0f) * sep);
+      g[0] = LowTilt() * Gain(1.0f + swing * ShapedLfo(phase, shape));
+      g[1] = Gain(1.0f + swing * ShapedLfo(p1, 0.5f * (shape + tshape)));
+      g[2] = HighTilt() * Gain(1.0f + TrebleSwing() * swing * ShapedLfo(p2, tshape));
     } else {
-      const float lfo = Lfo(phase, shape);
-      g[0] = LowTilt() * Gain(1.0f + swing * lfo);
+      g[0] = LowTilt() * Gain(1.0f + swing * ShapedLfo(phase, shape));
       g[1] = 0.0f;
-      g[2] = HighTilt() * Gain(1.0f - TrebleSwing() * swing * lfo);
+      g[2] = HighTilt() *
+             Gain(1.0f + TrebleSwing() * swing * ShapedLfo(Wrap(phase + sep), tshape));
     }
     return g[0] * b[0] + g[1] * b[1] + g[2] * b[2];
   }
@@ -327,12 +359,23 @@ class Effect final : public EffectBase {
     }
     if (n <= 0.0f || n_ref <= 0.0f) return 1.0f;
     const float log_g = Clamp((FastLog2(n_ref) - FastLog2(n)) / 0.6f, -1.0f, 1.0f);
-    return FastExp2(loud_now_ * log_g);  // Toggle 2 middle: half (in dB)
+    return FastExp2(steady_ * log_g);  // Toggle 2 middle: half (in dB)
   }
 
-  // Character 1: the treble swings 0.85x as far as the bass; the warmer
-  // voicing takes that to 0.7x (more bass/treble bias).
-  float TrebleSwing() const { return 1.0f - 0.15f * char_now_ - 0.15f * warm2_now_; }
+  // The warm voicing's treble swings 0.85x as far as the bass, exactly as
+  // in harmtrem_vintage (its imperfect LFO inverter); the warmer voicing
+  // takes that to ~0.66x (more bass/treble bias).
+  float TrebleSwing() const {
+    return 1.0f - (0.15f / kWarmCharacter) * char_now_ - 0.15f * warm2_now_;
+  }
+  // Warm voicings: the treble LFO is part of the way from the bass's shape
+  // to a triangle (a quarter of the way at the warm setting), so at
+  // Shape 0 the bass is a pure sine and the treble a mostly-sine with
+  // slightly straighter sides and sharper turns.
+  float TrebleShape(float shape) const {
+    return shape + (kTrebleTriangle / kWarmCharacter) * char_now_ * (1.0f - shape);
+  }
+  static float Wrap(float p) { return p >= 1.0f ? p - 1.0f : p; }
   // Warmer voicing: bass band +1.6 dB, treble band -1.5 dB.
   float LowTilt() const { return 1.0f + 0.2f * warm2_now_; }
   float HighTilt() const { return 1.0f - 0.16f * warm2_now_; }
@@ -356,33 +399,16 @@ class Effect final : public EffectBase {
     return power > 1e-6f ? power * FastRsqrt(power) : 0.0f;
   }
 
-  // Shape morph, -1..1, phase 0..1. 0 = triangle, 0.5 = sine, 1 = a square
-  // with rounded edges (tanh of a sine: steep but never instant, so it
-  // can't click).
-  float Lfo(float phase, float shape) const {
-    float l = ShapedLfo(phase, shape);
-    if (char_now_ > 0.0f) {
-      // Character: bend it like the tube oscillator (an off-centre soft
-      // clip, rescaled to -1..1), as in core/fx/brownface.h.
-      constexpr float kDrive = 1.3f, kOffset = 0.18f;
-      const float hi = FastTanh(kDrive * (1.0f + kOffset));
-      const float lo = FastTanh(kDrive * (-1.0f + kOffset));
-      const float bent = (2.0f * FastTanh(kDrive * (l + kOffset)) - (hi + lo)) / (hi - lo);
-      l += char_now_ * (bent - l);
-    }
-    return l;
-  }
+  // LFO, -1..1, phase 0..1. shape 0 = sine, 1 = triangle, in between a
+  // crossfade. A triangle spends equal time at every level (a steady,
+  // even sweep with sharp turnarounds); a sine lingers at the extremes and
+  // glides through the middle (rounder, "breathing").
   static float ShapedLfo(float phase, float shape) {
     const float s = brownface::SinCycle(phase);
-    if (shape < 0.5f) {
-      float t = phase + 0.25f;
-      if (t >= 1.0f) t -= 1.0f;
-      const float tri = 1.0f - 4.0f * std::fabs(t - 0.5f);
-      const float w = 2.0f * shape;
-      return tri + w * (s - tri);
-    }
-    const float k = 1.0f + 10.0f * (2.0f * shape - 1.0f);  // 1 .. 11
-    return FastTanh(k * s) / FastTanh(k);
+    float t = phase + 0.25f;
+    if (t >= 1.0f) t -= 1.0f;
+    const float tri = 1.0f - 4.0f * std::fabs(t - 0.5f);
+    return s + shape * (tri - s);
   }
 
   // Recompute filter coefficients when the smoothed knobs have moved
@@ -430,9 +456,17 @@ class Effect final : public EffectBase {
   float sr_ = 48000.0f;
   // Toggle 1 up: the voicing matched to harmtrem_vintage (0.40 dB away).
   static constexpr float kWarmCharacter = 0.8f;
+  // Crossovers per voicing (Hz). Modern: the old Knob 3 at noon.
+  static constexpr float kModernXoverHz = 474.0f;
+  static constexpr float kWarmXoverHz = 300.0f;
+  // Warm: extra swing (vs Depth) and how far the treble LFO leans
+  // towards a triangle.
+  static constexpr float kWarmSwing = 0.5f;
+  static constexpr float kTrebleTriangle = 0.25f;
 
   Smoothed rate_hz_, depth_, xover_hz_, level_, shape_, character_, warmer_, softness_;
-  Smoothed loudness_;
+  Smoothed loudness_, sep_;
+  float steady_ = 0.0f;
   float warm2_now_ = 0.0f, soft_now_ = 0.0f, loud_now_ = 0.0f;
   float pw_coeff_ = 0.0f;
   float spread_[3] = {1.0f, 1.0f, 1.0f};

@@ -14,6 +14,9 @@ namespace {
 fx::Controls Plain() {
   fx::Controls c;
   c.toggle[0] = Toggle::Middle;
+  c.knob[0] = 0.5f;  // level 0 dB
+  c.knob[2] = 0.0f;  // sine
+  c.knob[3] = 0.0f;  // bass and treble 180 degrees apart
   c.knob[5] = 0.0f;
   return c;
 }
@@ -54,7 +57,7 @@ TEST(harmtrem_modern_flat_at_zero_depth) {
 
 TEST(harmtrem_modern_bands_move_in_opposite_phase) {
   fx::Controls c = Plain();
-  c.knob[0] = 0.3f;
+  c.knob[4] = 0.3f;
   c.knob[1] = 1.0f;
   const auto out = RunTwoTones(c);
   const auto lo = Envelope(out.left, kLowHz, 24000);
@@ -79,11 +82,13 @@ TEST(harmtrem_modern_warm_voicing_adds_moving_notch) {
     fx::harmtrem_modern::Effect fx;
     fx.Init(48000.0f);
     fx::Controls c = Plain();
-    c.knob[0] = 0.3f;
+    c.knob[4] = 0.3f;
     c.knob[1] = 0.6f;
     c.toggle[0] = voicing;
-    const auto out = host::RunEffect(fx, host::Sine(474.0f, 0.2f, 3.0f), c);
-    return SwingDb(Envelope(out.left, 474.0f, 24000));
+    // At each voicing's crossover: 474 Hz modern, 300 Hz warm/warmer.
+    const float hz = voicing == Toggle::Middle ? 474.0f : 300.0f;
+    const auto out = host::RunEffect(fx, host::Sine(hz, 0.2f, 3.0f), c);
+    return SwingDb(Envelope(out.left, hz, 24000));
   };
   const float modern = swing(Toggle::Middle), warm = swing(Toggle::Up),
               warmer = swing(Toggle::Down);
@@ -99,7 +104,7 @@ TEST(harmtrem_modern_warm_voicing_scoops_low_mids) {
   fx::Controls c = Plain();
   c.knob[1] = 0.0f;
   c.toggle[0] = Toggle::Up;
-  const float at_xover = ToneLevelDb(474.0f, c);
+  const float at_xover = ToneLevelDb(300.0f, c);  // the warm crossover
   std::printf("    scoop at crossover %.1f dB\n", at_xover);
   CHECK(at_xover < -6.0f && at_xover > -14.0f);
   CHECK(ToneLevelDb(3000.0f, c) > -1.0f);
@@ -110,8 +115,8 @@ TEST(harmtrem_modern_warmer_voicings_tilt_the_swing_to_the_bass) {
   // brownface's imperfect LFO inverter), more in the warmer one.
   auto bias = [](Toggle voicing) {
     fx::Controls c = Plain();
-    c.knob[0] = 0.3f;
-    c.knob[1] = 0.7f;
+    c.knob[4] = 0.3f;
+    c.knob[1] = 0.55f;  // short of cut-off, where dB swings saturate
     c.toggle[0] = voicing;
     const auto out = RunTwoTones(c);
     return SwingDb(Envelope(out.left, kLowHz, 24000)) -
@@ -121,7 +126,7 @@ TEST(harmtrem_modern_warmer_voicings_tilt_the_swing_to_the_bass) {
   std::printf("    bass minus treble swing: modern %.1f, warm %.1f, warmer %.1f dB\n",
               modern, warm, warmer);
   CHECK(std::fabs(modern) < 1.0f);
-  CHECK(warm > modern + 2.0f);
+  CHECK(warm > modern + 1.5f);
   CHECK(warmer > warm + 2.0f);
 }
 
@@ -129,7 +134,7 @@ TEST(harmtrem_modern_softness_rounds_the_dips) {
   // Softness raises the bottom of each dip but leaves the peaks alone.
   auto run = [](float softness) {
     fx::Controls c = Plain();
-    c.knob[0] = 0.3f;
+    c.knob[4] = 0.3f;
     c.knob[1] = 1.0f;
     c.knob[5] = softness;
     return Envelope(RunTwoTones(c).left, kLowHz, 24000);
@@ -148,7 +153,7 @@ TEST(harmtrem_modern_steady_loudness_flattens_perceived_level) {
   // the effect's band-width weighting; it still has to improve by 3x.)
   auto wobble = [](Toggle loudness) {
     fx::Controls c = Plain();
-    c.knob[0] = 0.3f;
+    c.knob[4] = 0.3f;
     c.knob[1] = 0.8f;
     c.toggle[1] = loudness;
     const auto out = RunTwoTones(c, 4.0f);
@@ -175,7 +180,7 @@ TEST(harmtrem_modern_three_bands_rotate) {
   fx::harmtrem_modern::Effect fx;
   fx.Init(48000.0f);
   fx::Controls c = Plain();
-  c.knob[0] = 0.3f;
+  c.knob[4] = 0.3f;
   c.knob[1] = 0.5f;
   c.toggle[2] = Toggle::Down;
   const auto out = host::RunEffect(fx, in, c);
@@ -197,7 +202,7 @@ TEST(harmtrem_modern_three_band_flat_at_zero_depth) {
 
 TEST(harmtrem_modern_stereo_swap_mirrors_the_sides) {
   fx::Controls c = Plain();
-  c.knob[0] = 0.3f;
+  c.knob[4] = 0.3f;
   c.knob[1] = 1.0f;
   c.toggle[2] = Toggle::Middle;
   const auto out = RunTwoTones(c);
@@ -211,9 +216,8 @@ TEST(harmtrem_modern_hold_footswitch_for_triplet_taps) {
   fx::harmtrem_modern::Effect fx;
   fx.Init(48000.0f);
   fx::Controls c = Plain();
-  c.knob[0] = 0.0f;
+  c.knob[4] = 0.0f;
   c.knob[1] = 1.0f;
-  c.knob[4] = 0.5f;
   bool was_down = false;
   const auto out = host::RunEffect(fx, TwoTones(7.0f), c, 48, [&](double t, fx::Controls& cb) {
     bool down = (t < 2.0 && std::fmod(t, 0.6) < 0.05) || (t >= 2.2 && t < 3.4) ||
@@ -232,4 +236,50 @@ TEST(harmtrem_modern_hold_footswitch_for_triplet_taps) {
     if (high && v < mn + 0.3f * (mx - mn)) high = false;
   }
   CHECK_NEAR(peaks, 10, 1);
+}
+
+TEST(harmtrem_modern_phase_knob_turns_into_plain_tremolo) {
+  // Knob 4 fully right: both bands move together (an ordinary tremolo).
+  // Halfway: 90 degrees apart, so the envelopes are uncorrelated.
+  auto corr = [](float k4) {
+    fx::Controls c = Plain();
+    c.knob[4] = 0.3f;
+    c.knob[1] = 0.8f;
+    c.knob[3] = k4;
+    const auto out = RunTwoTones(c);
+    return Correlation(Envelope(out.left, kLowHz, 24000), Envelope(out.left, kHighHz, 24000));
+  };
+  const float plain = corr(1.0f), quarter = corr(0.5f);
+  std::printf("    band correlation: 0 deg %.2f, 90 deg %.2f\n", plain, quarter);
+  CHECK(plain > 0.9f);
+  CHECK(std::fabs(quarter) < 0.3f);
+}
+
+TEST(harmtrem_modern_warm_treble_lfo_is_more_triangular) {
+  // Warm voicing, Shape 0: the bass follows a sine, the treble leans a
+  // quarter of the way to a triangle. A triangle spends less time near
+  // its extremes, so the treble envelope spends less time in the top 10%
+  // of its range than the same swing driven by a pure sine (the modern
+  // voicing at Shape 0, with Depth set so the treble swing is equal:
+  // warm treble swing = Depth x 1.4 x 0.85).
+  auto near_top = [](Toggle voicing, float depth, float shape) {
+    fx::Controls c = Plain();
+    c.toggle[0] = voicing;
+    c.knob[4] = 0.3f;
+    c.knob[1] = depth;
+    c.knob[2] = shape;
+    const auto e = Envelope(RunTwoTones(c, 4.0f).left, kHighHz, 48000);
+    float mn = 1e9f, mx = 0;
+    for (float v : e) mn = std::fmin(mn, v), mx = std::fmax(mx, v);
+    int n = 0;
+    for (float v : e) n += v > mx - 0.1f * (mx - mn);
+    return float(n) / float(e.size());
+  };
+  const float warm = near_top(Toggle::Up, 0.4f, 0.0f);
+  const float sine = near_top(Toggle::Middle, 0.476f, 0.0f);
+  const float quarter = near_top(Toggle::Middle, 0.476f, 0.25f);
+  std::printf("    treble time in top 10%%: warm %.3f, sine %.3f, 1/4 triangle %.3f\n",
+              warm, sine, quarter);
+  CHECK(warm < sine);
+  CHECK_NEAR(warm, quarter, 0.02f);
 }

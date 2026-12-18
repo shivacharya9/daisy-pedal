@@ -12,16 +12,16 @@ and [harmtrem_neural](../harmtrem_neural/README.md)).
 
 | Control | Does | Range / mapping |
 | --- | --- | --- |
-| Knob 1 | Rate | 0.5 to 12 Hz (log taper), about 2.4 Hz at noon |
+| Knob 1 | Level | -9 to +9 dB, 0 dB at noon |
 | Knob 2 | Depth | 0 to 100% (linear) |
-| Knob 3 | Crossover | 150 to 1500 Hz (log), 474 Hz at noon (about 300 Hz at 0.3 matches the vintage model) |
-| Knob 4 | Level | -9 to +9 dB, 0 dB at noon |
-| Knob 5 | Shape | triangle (left) -> sine (noon) -> rounded square (right), continuous |
+| Knob 3 | Shape | sine (left) -> triangle (right), a crossfade |
+| Knob 4 | Phase | bass vs treble LFO: 180 deg (left, harmonic tremolo) -> 0 deg (right, both bands together: a plain tremolo); 90 deg at noon |
+| Knob 5 | Rate | 0.5 to 12 Hz (log taper), about 2.4 Hz at noon |
 | Knob 6 | Softness | 0 = dips as voiced; up = rounder, gentler dips (peaks unchanged) |
-| Toggle 1 | Voicing | up = warm (matched to harmtrem_vintage), middle = modern (clean), down = warmer (more bass/treble bias, softer) |
+| Toggle 1 | Voicing | up = warm (matched to harmtrem_vintage, 300 Hz crossover), middle = modern (clean, 474 Hz), down = warmer (more bass/treble bias, softer, 300 Hz) |
 | Toggle 2 | Loudness | up = natural, middle = half steady, down = steady perceived loudness |
 | Toggle 3 | Bands / stereo | up = 2 bands, mono; middle = 2 bands, stereo swap (bass left while treble right); down = 3 bands rotating, wide stereo (90 deg) |
-| Footswitch 1 | Tap tempo | tap twice to set the rate; hold 1 s to cycle the tap division 1/4 > 1/8 > triplet (the hold doesn't count as a tap); move Knob 1 to go back to the knob |
+| Footswitch 1 | Tap tempo | tap twice to set the rate; hold 1 s to cycle the tap division 1/4 > 1/8 > triplet (the hold doesn't count as a tap); move Knob 5 to go back to the knob |
 
 ## What the research said, and what this does about it
 
@@ -39,8 +39,7 @@ choppy, tap tempo with divisions, and blends of harmonic and ordinary
   the cycle (tested: within 0.5 dB while each band swings over 20 dB).
 - **Voicings** (Toggle 1) add the brownface's warmth back on purpose
   (see "Matching the vintage sound" and "Voicings" below).
-- **Three bands:** a second split an octave either side of the crossover
-  knob, with LFO copies 120 degrees apart. The emphasis rotates through
+- **Three bands:** a second split an octave either side of the crossover, with LFO copies 120 degrees apart. The emphasis rotates through
   bass, mids and treble: closer to a rotary speaker or a slow phaser.
 - **Stereo:** mono-in builds share one set of filters for both sides, so
   stereo modes cost almost nothing extra.
@@ -81,15 +80,45 @@ during this matching; it is now set by the Toggle 1 voicings.)
 Clips: `harmonic-tremolo-warm/` (01 vintage, 02 original modern,
 03 original code with matched knobs, 04 new Character voicing).
 
+## Warm voicing, round 3: vintage treble sweep, new curve shapes
+
+Shiv found the warm voicing still short of the vintage model and asked
+for: the treble's sweep kept the same as the vintage, new shapes for the
+bass and treble curves (the treble slightly more triangular than the
+bass, both mostly sine), and a new knob layout with Shape and Phase.
+
+- **Treble sweep.** The warm voicing's treble swings 0.85x as far as the
+  bass, as in the vintage circuit, and Depth gets up to 50% more swing.
+  At Depth 0.7 the treble's extremes above 1 kHz on guitar-1.wav (2nd
+  and 98th percentile gain vs dry) are -3.0 / +6.8 dB, against the
+  vintage model's -2.9 / +6.9 dB at stock.
+- **Curve shapes.** The tube-oscillator bend is gone. Each band now has
+  its own LFO shape: Knob 3 sets the bass's (sine to triangle), and the
+  treble's sits a quarter of the way from there to a triangle (in the
+  warm voicings only; the modern voicing uses the same shape for both).
+  A sine lingers at the extremes and glides through the middle; a
+  triangle sweeps at an even speed and turns around sharply.
+- **Crossover** is now part of the voicing: 300 Hz for warm and warmer
+  (still the best match), 474 Hz for modern.
+- **Phase (Knob 4)** slides the treble LFO from opposite the bass to in
+  step with it. In step, the bands rise and fall together: an ordinary
+  tremolo with the same voicing. Steady loudness (Toggle 2) fades out
+  as Phase moves that way, since the volume pulse is then the point.
+
+Closest settings to the vintage model at stock: K1 0.73, K2 0.7, K3 0,
+K4 0, K5 0.654 (4 Hz). The distance metric below is 0.53 dB (0.49 above
+400 Hz), a little more than the 0.40 of round 2 because the shapes now
+differ on purpose: the vintage LFO is a flattened sine, which spends more
+time near its peaks than a sine does.
+
 ## Voicings, softness and steady loudness
 
-- **Up, warm:** Character 0.8, the closest match to harmtrem_vintage
-  (0.40 dB with Knob 6 at 0).
+- **Up, warm:** Character 0.8, matched to harmtrem_vintage (see above).
 - **Middle, modern:** Character 0, the clean design.
-- **Down, warmer:** Character 1, the treble swinging 0.7x as far as the
-  bass (warm: 0.88x), the bass band +1.6 dB and treble -1.5 dB, and
-  softness +0.35 on top of Knob 6. Tested: the bass dips 5.5 dB deeper
-  than the treble, against 2.7 dB for warm and 0 for modern.
+- **Down, warmer:** Character 1, the treble swinging ~0.66x as far as the
+  bass (warm: 0.85x), the bass band +1.6 dB and treble -1.5 dB, and
+  softness +0.35 on top of Knob 6. Tested at Depth 0.55: the bass swings
+  4.4 dB more than the treble, against 1.9 dB for warm and 0 for modern.
 
 **Softness.** Each band's power runs 1 + swing x LFO; with no softness it
 heads straight for 0 (a sharp V in decibels, which is how we hear level).
@@ -114,7 +143,7 @@ guitar-1.wav with a finer 1/3-octave loudness model (not the pedal's own):
 | Warm | 3.4 phon | 1.0 phon |
 | Warmer | 2.2 phon | 1.5 phon |
 
-(10th-90th percentile spread over 20 ms frames, relative to the dry
+(Measured in round 2, before the shape changes.) (10th-90th percentile spread over 20 ms frames, relative to the dry
 recording; 10 phon = twice as loud. A plain volume tremolo at 60% depth
 measures 7.3, the vintage model 2.7.)
 
@@ -133,20 +162,22 @@ square roots weighted at 14 cycles), as a share of the 480k-cycle budget:
 | 3 bands, warm, steady loudness | ~117k | ~24% |
 | same, true stereo input (`STEREO_IN=1`) | ~147k | ~31% |
 
-For scale, the same method gives the Terrarium octave port ~229k (48%).
+Measured before round 3; its changes (one more LFO evaluation, no tube
+bend on the LFO) should leave this within a few percent. For scale, the same method gives the Terrarium octave port ~229k (48%).
 Confidence about +-25%. Pedal measurement not done yet:
 `make flash-log EFFECT=harmtrem_modern`.
 
 ## Known limitations
 
-- Shapes are tri/sine/square only; no random or ramp LFO yet.
-- The blend with an ordinary volume tremolo (earlier Toggle 3 down) was
-  removed: it adds exactly the loudness wobble Toggle 2 now removes.
+- Shapes go from sine to triangle only (the square end was dropped for
+  Shiv's Shape knob); no random or ramp LFO yet.
+- No crossover knob any more: it is fixed per voicing.
 - No expression pedal input (the Hothouse has none).
 
 ## Review notes
 - [x] Flat at zero depth (2 and 3 bands), opposite phase with equal power,
       voicing notch, scoop and bass/treble bias per voicing, softness,
-      steady loudness, 3-band rotation, stereo swap and the tap division
-      hold each have a test.
+      steady loudness, 3-band rotation, stereo swap, the tap division
+      hold, the Phase knob and the warm treble's triangle lean each have
+      a test.
 - [ ] CPU on the pedal: avg __ % / max __ %
