@@ -43,10 +43,12 @@ struct Biquad {
     a1 = float(A1 / A0), a2 = float(A2 / A0);
   }
   float Process(float x) {
-    const float y = b0 * x + z1;
+    // Flush before updating the state: if only the returned value were
+    // flushed, the state would keep decaying into denormals on silence.
+    const float y = FlushDenormal(b0 * x + z1);
     z1 = b1 * x - a1 * y + z2;
     z2 = b2 * x - a2 * y;
-    return FlushDenormal(y);
+    return y;
   }
   double MagDb(double f, double fs) const {
     const double w = 2 * 3.14159265358979323846 * f / fs;
