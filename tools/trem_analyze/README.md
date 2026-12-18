@@ -42,7 +42,12 @@ bypass clip at 3.28 Hz.
 | JAM Harmonious Monk (analog) | ~210 Hz | 6-11 dB | 16-18 dB | ~175 deg | 0.36-0.40 | 6.2-8.5 / 1.4-2.1 phon |
 | Ours, vintage (stock) | ~350 Hz | 6 dB | 6 dB | ~175 deg | 0.49 | 1.7 / 0.5 phon |
 | Ours, warm (matched to vintage) | ~285 Hz | 11 dB | 9-10 dB | ~173 deg | 0.31-0.36 | 2.3 / 1.7 phon |
-| Ours, modern (Depth 0.8) | ~285 Hz | 16 dB | 11-12 dB | ~175 deg | 0.28-0.32 | 2.7 / 2.8 phon |
+| Ours, modern (Depth 0.8)* | ~460 Hz | 7 dB | 9 dB | ~175 deg | ~0.38 | 1.1 / 0.7 phon |
+
+*Corrected 2026-12-18: the first version of this row was the warm voicing
+at Depth 0.8 (fxrender read "middle" as up; it now accepts mid or
+middle). The corrected row was measured after the loudness correction
+became always-on (half steady), which flattens the bass/treble swing.
 
 Gain law check: for the same dB depth, a linear amplitude law
 (g = 1 + a sin) spends more time in the lower half than our equal-power

@@ -82,8 +82,8 @@ int main(int argc, char** argv) {
     } else if (a.size() == 4 && a.rfind("--t", 0) == 0 && a[3] >= '1' && a[3] <= '3') {
       const std::string s = v;
       c.toggle[a[3] - '1'] = s == "down" ? fx::Toggle::Down
-                             : s == "mid" ? fx::Toggle::Middle
-                                          : fx::Toggle::Up;
+                             : (s == "mid" || s == "middle") ? fx::Toggle::Middle
+                                                                : fx::Toggle::Up;
     } else if (a == "--sweep" && v[0] == 'k') {
       sweep = std::atoi(v + 1) - 1;
     } else if (a == "--tap") {

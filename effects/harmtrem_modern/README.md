@@ -19,7 +19,7 @@ and [harmtrem_neural](../harmtrem_neural/README.md)).
 | Knob 5 | Rate | 0.5 to 12 Hz (log taper), about 2.4 Hz at noon |
 | Knob 6 | Softness | 0 = dips as voiced; up = rounder, gentler dips (peaks unchanged) |
 | Toggle 1 | Voicing | up = warm (matched to harmtrem_vintage, 300 Hz crossover), middle = modern (clean, 474 Hz), down = warmer (more bass/treble bias, softer, 300 Hz) |
-| Toggle 2 | Loudness | up = natural, middle = half steady, down = steady perceived loudness |
+| Toggle 2 | Style | up = Monument-like (700 Hz crossover, linear gain law, treble swings less), middle = ours (equal-power, crossover and balance from the voicing), down = Flint-like (280 Hz, linear, treble swings much more, deep moving notch) |
 | Toggle 3 | Bands / stereo | up = 2 bands, mono; middle = 2 bands, stereo swap (bass left while treble right); down = 3 bands rotating, wide stereo (90 deg) |
 | Footswitch 1 | Tap tempo | tap twice to set the rate; hold 1 s to cycle the tap division 1/4 > 1/8 > triplet (the hold doesn't count as a tap); move Knob 5 to go back to the knob |
 
@@ -102,7 +102,7 @@ bass, both mostly sine), and a new knob layout with Shape and Phase.
   (still the best match), 474 Hz for modern.
 - **Phase (Knob 4)** slides the treble LFO from opposite the bass to in
   step with it. In step, the bands rise and fall together: an ordinary
-  tremolo with the same voicing. Steady loudness (Toggle 2) fades out
+  tremolo with the same voicing. The loudness correction fades out
   as Phase moves that way, since the volume pulse is then the point.
 
 Closest settings to the vintage model at stock: K1 0.73, K2 0.7, K3 0,
@@ -110,6 +110,32 @@ K4 0, K5 0.654 (4 Hz). The distance metric below is 0.53 dB (0.49 above
 400 Hz), a little more than the 0.40 of round 2 because the shapes now
 differ on purpose: the vintage LFO is a flattened sine, which spends more
 time near its peaks than a sine does.
+
+## Styles (Toggle 2), measured from the Monumental and Flint
+
+Shiv asked for the pedals' styles on a toggle, with the loudness
+correction fixed at half steady (it had its own toggle before). The
+traits come from measuring Bonedo review clips with `tools/trem_analyze`
+(see its README for the method and the pedals' numbers): both pedals'
+level curves fit a linear gain law, and they differ in crossover,
+bass/treble balance and how deep the moving notch at the crossover is.
+Each style sets those four things; Toggle 1's tone (scoop, tube warmth,
+tilt, softness) still applies.
+
+Check: Bonedo's dry Tele clip from the Monumental review, rendered with
+Toggle 1 middle, Shape 0, Phase 0, measured the same way:
+
+| | Crossover | Bass / treble swing | Lower-half time | Loudness wobble 1x |
+| --- | --- | --- | --- | --- |
+| Walrus Monumental (review clip) | ~710 Hz | 13.3 / 9.9 dB | 0.42 | 4.6 phon |
+| Ours, Monument-like, Depth 0.85 | ~700 Hz | 14.2 / 10.9 dB | 0.47 | 3.3 phon |
+| Strymon Flint '61 (review clip) | ~330 Hz | 11.3 / 19.9 dB | 0.35 | 5.8 phon |
+| Ours, Flint-like, Depth 0.42 | ~285 Hz | 13.0 / 18.0 dB | 0.29 | 3.6 phon |
+
+The remaining loudness gap is the half-steady correction doing its job;
+the pedals don't have one. The Flint's notch is deeper than ours (its
+crossover band barely moves at the LFO rate); a deeper allpass setting
+made the bass swing too far, so this is the compromise.
 
 ## Voicings, softness and steady loudness
 
@@ -126,16 +152,19 @@ Softness passes it through a "soft floor", 0.5 x (p + sqrt(p^2 + f^2)),
 which leaves the peaks alone but rounds the bottom of each dip. At full
 depth, Softness 1 lifts the deepest dip from -48 dB to about -20 dB.
 
-**Steady loudness.** Equal-power gains keep the *measured* power steady,
+**Steady loudness (always half).** Equal-power gains keep the *measured* power steady,
 but the ear sums loudness per critical band, each growing like
 power^0.3 (Zwicker), after weighting by the equal-loudness contour (ISO
 226 at 70 phon: 100 Hz counts 12 dB less than 1 kHz). So a band swing
 still sounds like a level swing, mostly at twice the LFO rate (both
 "bands equal" moments are quieter) and once per cycle (whichever band
-the ear favours). Toggle 2 predicts the loudness from each band's
+the ear favours). The effect predicts the loudness from each band's
 weighted power and its current gain and applies one gain to cancel the
 change, up to +-6 dB, computed at 6 kHz with a glide. Measured on
 guitar-1.wav with a finer 1/3-octave loudness model (not the pedal's own):
+
+(The table is from when this had a toggle: natural / steady. The pedal
+now always runs half way, in dB.)
 
 | Voicing | Natural wobble | Steady wobble |
 | --- | --- | --- |
@@ -158,8 +187,8 @@ square roots weighted at 14 cycles), as a share of the 480k-cycle budget:
 | --- | --- | --- |
 | Modern voicing, 2 bands | ~52k | ~11% |
 | Warm or warmer voicing, 2 bands | ~65k | ~13% |
-| + steady loudness | ~70k | ~15% |
-| 3 bands, warm, steady loudness | ~117k | ~24% |
+| + loudness correction (now always on) | ~70k | ~15% |
+| 3 bands, warm, loudness correction | ~117k | ~24% |
 | same, true stereo input (`STEREO_IN=1`) | ~147k | ~31% |
 
 Measured before round 3; its changes (one more LFO evaluation, no tube
@@ -177,7 +206,8 @@ Confidence about +-25%. Pedal measurement not done yet:
 ## Review notes
 - [x] Flat at zero depth (2 and 3 bands), opposite phase with equal power,
       voicing notch, scoop and bass/treble bias per voicing, softness,
-      steady loudness, 3-band rotation, stereo swap, the tap division
+      half-steady loudness, the two styles' balance and linear law,
+      3-band rotation, stereo swap, the tap division
       hold, the Phase knob and the warm treble's triangle lean each have
       a test.
 - [ ] CPU on the pedal: avg __ % / max __ %

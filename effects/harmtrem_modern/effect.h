@@ -14,7 +14,8 @@
 // K4 phase (180 deg harmonic > 0 deg plain tremolo), K5 rate, K6 softness.
 // The crossover is set by the voicing (300 Hz warm/warmer, 474 Hz modern).
 // Toggle 1 voicing (up warm / middle modern / down warmer), Toggle 2
-// loudness (natural / half steady / steady), Toggle 3 bands and stereo
+// style (up Monument-like / middle ours / down Flint-like), Toggle 3 bands
+// and stereo
 // (2-band mono / 2-band stereo swap / 3-band wide). Footswitch 1: tap,
 // hold 1 s to cycle the tap division (1/4, 1/8, triplet).
 //
@@ -71,11 +72,38 @@
 //    still add to a constant. To keep the sum flat, the low band gets the
 //    allpass that the second split adds to the mid + high bands.
 //
-// 6. Steady loudness (Toggle 2): a loudness model (equal-loudness
+// 6. Half-steady loudness (always on): a loudness model (equal-loudness
 //    weighting plus Zwicker's power^0.3 per band) predicts how loud the
-//    mix sounds at each instant and an overall gain cancels the wobble;
-//    see LoudnessCompensation(). It fades out as Knob 4 turns towards a
-//    plain tremolo, whose volume pulse is the point.
+//    mix sounds at each instant and an overall gain cancels half of the
+//    wobble (in dB); see LoudnessCompensation(). It fades out as Knob 4
+//    turns towards a plain tremolo, whose volume pulse is the point.
+//
+// 7. Style (Toggle 2). Measurements of review recordings of the Walrus
+//    Audio Monumental and the Strymon Flint '61 mode (tools/trem_analyze)
+//    showed four things ours does differently, and the outer positions
+//    copy those measured traits (not their code or circuits, which we
+//    don't have):
+//    (a) the gain law: both pedals' dB curves fit a LINEAR gain,
+//        1 + swing * lfo, rather than our equal-power sqrt(1 + swing *
+//        lfo). For the same depth in dB the linear law spends more of the
+//        cycle near the bottom of its range, with wide, round dips (it
+//        needs only ~0.65 of swing for 13 dB, where sqrt needs ~0.9,
+//        close to cut-off). Its gains are scaled by 1 / sqrt(1 + swing^2
+//        / 2) so the average power, and so the level, matches ours;
+//    (b) the crossover: ~700 Hz on the Monumental, ~330 Hz on the Flint;
+//    (c) the bass/treble balance: the Monumental's treble swings less than
+//        its bass (13 dB vs 10), the Flint's more (11 dB vs 20). The
+//        always-on loudness correction evens the bands out somewhat, so
+//        the treble/bass swing ratios that reproduce those dB figures are
+//        0.45 and 2.2 (tuned by rendering the Monumental review's dry
+//        clip through this effect and measuring it the same way);
+//    (d) the moving notch at the crossover: moderate on the Monumental,
+//        deep on the Flint (its crossover band barely moves at the LFO
+//        rate but dips twice per cycle), made with the same treble-band
+//        allpass the warm voicings use.
+//    The middle position is ours: equal-power law, crossover and balance
+//    from the Toggle 1 voicing. Toggle 1's tone (scoop, tube warmth,
+//    tilt, built-in softness) applies in every style.
 //
 // Stereo: in mono-in builds both outputs share one set of filters (the
 // inputs are the same signal), so stereo costs only a second set of gains.
@@ -104,7 +132,8 @@ class Effect final : public EffectBase {
          "Rate (0.5 to 12 Hz)",
          "Softness (0 = as voiced, up = rounder, gentler dips)"},
         {"Voicing: up=warm (brownface-matched) mid=modern down=warmer",
-         "Loudness: up=natural mid=half steady down=steady (perceived)",
+         "Style: up=Monument-like (700 Hz, linear) mid=ours down=Flint-like "
+         "(300 Hz, linear, treble-heavy, deep notch)",
          "Bands/stereo: up=2-band mono mid=2-band stereo swap down=3-band "
          "rotating, wide stereo"},
         "Tap tempo (move Knob 5 to go back to the knob); hold 1 s to cycle "
@@ -123,9 +152,12 @@ class Effect final : public EffectBase {
     shape_.Init(sr_, 30.0f, 0.0f);
     sep_.Init(sr_, 30.0f, 0.5f);
     character_.Init(sr_, 30.0f, 0.0f);
+    notch_.Init(sr_, 30.0f, 0.0f);
+    mon_.Init(sr_, 30.0f, 0.0f);
+    fli_.Init(sr_, 30.0f, 0.0f);
     warmer_.Init(sr_, 30.0f, 0.0f);
     softness_.Init(sr_, 30.0f, 0.5f);
-    loudness_.Init(sr_, 30.0f, 0.0f);
+    loudness_.Init(sr_, 30.0f, kHalfSteady);
     pw_coeff_ = 1.0f - std::exp(-1.0f / (0.05f * sr_));
     tap_.Init(sr_);
     tap_before_press_ = tap_;
@@ -143,10 +175,15 @@ class Effect final : public EffectBase {
         ch.kw_lp[k].Set(Biquad::kLowPass, 7000.0, 0.0, 0.6, sr_);
       }
     }
-    set_hz_ = set_char_ = -1.0f;
+    set_hz_ = set_char_ = set_notch_ = -1.0f;
     UpdateFilters();
     phase_ = 0.0f;
   }
+
+  // Strength of the loudness correction (0 = natural, 1 = fully steady).
+  // It has no control: the pedal always runs at half (Shiv's choice).
+  // This is for tests and tuning, which need to see the bands without it.
+  void SetSteadyAmount(float amount) { loudness_.Snap(amount); }
 
   void SetControls(const Controls& c) override {
     // A press could be the start of a hold (to change the tap division),
@@ -165,16 +202,23 @@ class Effect final : public EffectBase {
     // (both bands together: an ordinary volume tremolo).
     sep_.SetTarget(MapLin(c.knob[3], 0.5f, 0.0f));
     softness_.SetTarget(MapLin(c.knob[5], 0.0f, 1.0f));
-    // The crossover is part of each voicing (there's no knob for it now).
-    xover_hz_.SetTarget(c.toggle[0] == Toggle::Middle ? kModernXoverHz : kWarmXoverHz);
     // Voicing presets. Character 0.8 is where the knob-matching against
     // harmtrem_vintage landed; "warmer" goes to 1 and adds more on top.
-    // Both glide (30 ms), so flipping the toggle doesn't click.
-    character_.SetTarget(c.toggle[0] == Toggle::Middle ? 0.0f
-                         : c.toggle[0] == Toggle::Up ? kWarmCharacter : 1.0f);
+    // Everything glides (30 ms), so flipping a toggle doesn't click.
+    const float character = c.toggle[0] == Toggle::Middle ? 0.0f
+                            : c.toggle[0] == Toggle::Up ? kWarmCharacter : 1.0f;
+    character_.SetTarget(character);
+    // Style (Toggle 2) picks the crossover and notch; in our style they
+    // come from the voicing (there's no crossover knob).
+    const Toggle style = c.toggle[1];
+    mon_.SetTarget(style == Toggle::Up ? 1.0f : 0.0f);
+    fli_.SetTarget(style == Toggle::Down ? 1.0f : 0.0f);
+    xover_hz_.SetTarget(style == Toggle::Up     ? kMonXoverHz
+                        : style == Toggle::Down ? kFliXoverHz
+                        : c.toggle[0] == Toggle::Middle ? kModernXoverHz
+                                                        : kWarmXoverHz);
+    notch_.SetTarget(style == Toggle::Up ? kMonNotch : style == Toggle::Down ? kFliNotch : character);
     warmer_.SetTarget(c.toggle[0] == Toggle::Down ? 1.0f : 0.0f);
-    loudness_.SetTarget(c.toggle[1] == Toggle::Up ? 0.0f
-                        : c.toggle[1] == Toggle::Middle ? 0.5f : 1.0f);
     three_ = c.toggle[2] == Toggle::Down;
     stereo_offset_ = c.toggle[2] == Toggle::Up ? 0.0f
                      : c.toggle[2] == Toggle::Middle ? 0.5f : 0.25f;
@@ -200,6 +244,10 @@ class Effect final : public EffectBase {
     for (size_t i = 0; i < n; ++i) {
       xover_hz_.Next();
       character_.Next();
+      notch_.Next();
+      mon_now_ = mon_.Next();
+      fli_now_ = fli_.Next();
+      ours_now_ = 1.0f - mon_now_ - fli_now_;
       warm2_now_ = warmer_.Next();
       loud_now_ = loudness_.Next();
       soft_now_ = Clamp(softness_.Next() + 0.35f * warm2_now_, 0.0f, 1.0f);
@@ -209,10 +257,10 @@ class Effect final : public EffectBase {
       const float level = level_.Next();
       phase_ += rate_hz_.Next() / sr_;
       if (phase_ >= 1.0f) phase_ -= 1.0f;
-      // Character: up to 30% more swing (past cut-off at high depth, for
-      // the throb), and the treble swings less than the bass.
+      // Character (our style only): up to 50% more swing (past cut-off at
+      // high depth, for the throb).
       char_now_ = character_.Value();
-      const float swing = depth * (1.0f + kWarmSwing * char_now_);
+      const float swing = depth * (1.0f + kWarmSwing * char_now_ * ours_now_);
 
       float bl[3], br[3];
       Split(ch_[0], in_l[i], three, bl);
@@ -310,19 +358,20 @@ class Effect final : public EffectBase {
       // harmonic end, so the emphasis rotates low -> mid -> high.
       const float p1 = Wrap(phase + (4.0f / 3.0f) * sep * 0.5f);
       const float p2 = Wrap(phase + (4.0f / 3.0f) * sep);
-      g[0] = LowTilt() * Gain(1.0f + swing * ShapedLfo(phase, shape));
-      g[1] = Gain(1.0f + swing * ShapedLfo(p1, 0.5f * (shape + tshape)));
-      g[2] = HighTilt() * Gain(1.0f + TrebleSwing() * swing * ShapedLfo(p2, tshape));
+      const float ts = TrebleSwing() * swing;
+      g[0] = LowTilt() * Gain(swing * ShapedLfo(phase, shape), swing);
+      g[1] = Gain(swing * ShapedLfo(p1, 0.5f * (shape + tshape)), swing);
+      g[2] = HighTilt() * Gain(ts * ShapedLfo(p2, tshape), ts);
     } else {
-      g[0] = LowTilt() * Gain(1.0f + swing * ShapedLfo(phase, shape));
+      const float ts = TrebleSwing() * swing;
+      g[0] = LowTilt() * Gain(swing * ShapedLfo(phase, shape), swing);
       g[1] = 0.0f;
-      g[2] = HighTilt() *
-             Gain(1.0f + TrebleSwing() * swing * ShapedLfo(Wrap(phase + sep), tshape));
+      g[2] = HighTilt() * Gain(ts * ShapedLfo(Wrap(phase + sep), tshape), ts);
     }
     return g[0] * b[0] + g[1] * b[1] + g[2] * b[2];
   }
 
-  // Steady loudness (Toggle 2). Equal-power gains keep the measured power
+  // Half-steady loudness (always on). Equal-power gains keep the measured power
   // steady, but the ear doesn't add bands up by power. Zwicker's loudness
   // model: each critical band contributes "specific loudness" that grows
   // like (power)^0.3 (that's why +10 dB sounds about twice as loud, since
@@ -359,28 +408,36 @@ class Effect final : public EffectBase {
     }
     if (n <= 0.0f || n_ref <= 0.0f) return 1.0f;
     const float log_g = Clamp((FastLog2(n_ref) - FastLog2(n)) / 0.6f, -1.0f, 1.0f);
-    return FastExp2(steady_ * log_g);  // Toggle 2 middle: half (in dB)
+    return FastExp2(steady_ * log_g);  // half the correction, in dB
   }
 
-  // The warm voicing's treble swings 0.85x as far as the bass, exactly as
-  // in harmtrem_vintage (its imperfect LFO inverter); the warmer voicing
-  // takes that to ~0.66x (more bass/treble bias).
+  // How far the treble swings relative to the bass. Ours: the warm
+  // voicing's treble swings 0.85x as far, exactly as in harmtrem_vintage
+  // (its imperfect LFO inverter); the warmer voicing ~0.66x. The other
+  // styles use their measured ratios.
   float TrebleSwing() const {
-    return 1.0f - (0.15f / kWarmCharacter) * char_now_ - 0.15f * warm2_now_;
+    const float ours = 1.0f - (0.15f / kWarmCharacter) * char_now_ - 0.15f * warm2_now_;
+    return ours_now_ * ours + mon_now_ * kMonTreble + fli_now_ * kFliTreble;
   }
   // Warm voicings: the treble LFO is part of the way from the bass's shape
   // to a triangle (a quarter of the way at the warm setting), so at
   // Shape 0 the bass is a pure sine and the treble a mostly-sine with
   // slightly straighter sides and sharper turns.
   float TrebleShape(float shape) const {
-    return shape + (kTrebleTriangle / kWarmCharacter) * char_now_ * (1.0f - shape);
+    return shape + (kTrebleTriangle / kWarmCharacter) * char_now_ * ours_now_ * (1.0f - shape);
   }
   static float Wrap(float p) { return p >= 1.0f ? p - 1.0f : p; }
   // Warmer voicing: bass band +1.6 dB, treble band -1.5 dB.
   float LowTilt() const { return 1.0f + 0.2f * warm2_now_; }
   float HighTilt() const { return 1.0f - 0.16f * warm2_now_; }
 
-  // Equal-power gain: the square root of the band's power, 1 + swing * lfo.
+  // Band gain for one LFO value m = swing * lfo (swing = its peak).
+  //
+  // Our style: equal power, the square root of the band's power 1 + m.
+  // Monument/Flint styles: linear, (1 + m) / sqrt(1 + swing^2 / 2). The
+  // divisor is the RMS of 1 + swing * sin over a cycle, so the average
+  // power (and the level) stays the same as the equal-power law's.
+  // Switching styles crossfades between the two.
   //
   // Softness rounds the bottom of each dip. Without it the power runs in a
   // straight line down to 0 (or is cut off there), and in decibels, which
@@ -390,13 +447,19 @@ class Effect final : public EffectBase {
   // f / 2. So the dips become rounded and a bit shallower while the peaks
   // are untouched. f grows with the Softness knob (and the warmer voicing
   // adds some by default).
-  float Gain(float power) const {
+  float Gain(float m, float swing) const {
+    float p = 1.0f + m;
     if (soft_now_ > 0.0f) {
       const float f = 0.35f * soft_now_;
-      const float q = power * power + f * f;
-      power = 0.5f * (power + q * FastRsqrt(q));
+      const float q = p * p + f * f;
+      p = 0.5f * (p + q * FastRsqrt(q));
     }
-    return power > 1e-6f ? power * FastRsqrt(power) : 0.0f;
+    if (p <= 1e-6f) return 0.0f;
+    const float eq = p * FastRsqrt(p);
+    const float lin_amt = 1.0f - ours_now_;
+    if (lin_amt <= 0.0f) return eq;
+    const float lin = p * FastRsqrt(1.0f + 0.5f * swing * swing);
+    return eq + lin_amt * (lin - eq);
   }
 
   // LFO, -1..1, phase 0..1. shape 0 = sine, 1 = triangle, in between a
@@ -414,20 +477,21 @@ class Effect final : public EffectBase {
   // Recompute filter coefficients when the smoothed knobs have moved
   // enough to matter (0.3% in frequency is far below what you can hear).
   void UpdateFilters() {
-    const float hz = xover_hz_.Value(), c = character_.Value();
-    if (std::fabs(hz - set_hz_) > 0.003f * hz || std::fabs(c - set_char_) > 0.004f) {
+    const float hz = xover_hz_.Value(), c = character_.Value(), nt = notch_.Value();
+    if (std::fabs(hz - set_hz_) > 0.003f * hz || std::fabs(c - set_char_) > 0.004f ||
+        std::fabs(nt - set_notch_) > 0.004f) {
       // 3-band: splits an octave each side of the knob's frequency.
       const float lo = three_ ? 0.5f * hz : hz;
       const float hi = 2.0f * hz;
-      // Character 0 -> allpass 5 octaves above the band (nearly no phase
-      // change in it), 1 -> 1.46x the crossover, which turns the treble
+      // Notch (= Character in our style) 0 -> allpass 5 octaves above the
+      // band (nearly no phase change in it), 1 -> 1.46x the crossover, which turns the treble
       // band about 130 degrees at the crossover: the same phase gap the
       // vintage RC filters have at 300 Hz. Past 90 degrees the two bands
       // partly cancel, most when their gains are equal, so a notch comes
       // and goes twice per cycle. (At exactly 90 degrees nothing would
-      // move; at 180 the notch gets deep and narrow.)
+      // move; at 180, notch ~1.12, it gets deep and narrow.)
       const float split_top = three_ ? hi : hz;
-      const float ap_hz = split_top * std::exp2(0.55f + 4.45f * (1.0f - c));
+      const float ap_hz = split_top * std::exp2(0.55f + 4.45f * (1.0f - nt));
       // Broad scoop centred between the bands (in 3-band mode, on the
       // lower split, where the vintage gap sits), up to -5.5 dB.
       const float scoop_hz = three_ ? lo : hz;
@@ -435,11 +499,12 @@ class Effect final : public EffectBase {
         ch.split_a.Set(lo, sr_);
         ch.split_b.Set(hi, sr_);
         SetAllpass(ch.low_ap, hi, kButterworthQ, sr_);
-        SetAllpass(ch.char_ap, std::fmin(ap_hz, 0.45f * sr_), 0.6f, sr_);
+        SetAllpass(ch.char_ap, Clamp(ap_hz, 20.0f, 0.45f * sr_), 0.6f, sr_);
         SetPeak(ch.scoop, scoop_hz, -5.5f * c, 0.5f, sr_);
       }
       set_hz_ = hz;
       set_char_ = c;
+      set_notch_ = nt;
       set_three_ = three_;
       // Band widths in 1/3 octaves, for the loudness model.
       auto thirds = [](float a, float b) { return std::fmax(1.0f, 3.0f * std::log2(b / a)); };
@@ -463,9 +528,16 @@ class Effect final : public EffectBase {
   // towards a triangle.
   static constexpr float kWarmSwing = 0.5f;
   static constexpr float kTrebleTriangle = 0.25f;
+  // Loudness correction strength (Shiv: always half steady).
+  static constexpr float kHalfSteady = 0.5f;
+  // Styles measured from review recordings (tools/trem_analyze/README.md):
+  // crossover, treble swing vs bass, and moving-notch amount.
+  static constexpr float kMonXoverHz = 700.0f, kMonTreble = 0.45f, kMonNotch = 1.0f;
+  static constexpr float kFliXoverHz = 280.0f, kFliTreble = 2.2f, kFliNotch = 1.12f;
 
   Smoothed rate_hz_, depth_, xover_hz_, level_, shape_, character_, warmer_, softness_;
-  Smoothed loudness_, sep_;
+  Smoothed loudness_, sep_, notch_, mon_, fli_;
+  float mon_now_ = 0.0f, fli_now_ = 0.0f, ours_now_ = 1.0f;
   float steady_ = 0.0f;
   float warm2_now_ = 0.0f, soft_now_ = 0.0f, loud_now_ = 0.0f;
   float pw_coeff_ = 0.0f;
@@ -477,7 +549,7 @@ class Effect final : public EffectBase {
   bool held_ = false;
   TapTempo tap_, tap_before_press_;
   Channel ch_[2];
-  float set_hz_ = -1.0f, set_char_ = -1.0f;
+  float set_hz_ = -1.0f, set_char_ = -1.0f, set_notch_ = -1.0f;
   bool set_three_ = false;
   float char_now_ = 0.0f;  // Character, smoothed, this sample
   float phase_ = 0.0f;

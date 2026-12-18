@@ -14,6 +14,8 @@ namespace {
 fx::Controls Plain() {
   fx::Controls c;
   c.toggle[0] = Toggle::Middle;
+  c.toggle[1] = Toggle::Middle;  // our style
+  c.toggle[2] = Toggle::Up;      // 2 bands, mono
   c.knob[0] = 0.5f;  // level 0 dB
   c.knob[2] = 0.0f;  // sine
   c.knob[3] = 0.0f;  // bass and treble 180 degrees apart
@@ -24,13 +26,15 @@ fx::Controls Plain() {
 float ToneLevelDb(float hz, fx::Controls c) {
   fx::harmtrem_modern::Effect fx;
   fx.Init(48000.0f);
+  fx.SetSteadyAmount(0.0f);  // look at the bands without the loudness correction
   const auto out = host::RunEffect(fx, host::Sine(hz, 0.1f, 1.0f), c);
   return 20.0f * std::log10(Envelope(out.left, hz, 24000)[0] / 0.1f);
 }
 
-host::Audio RunTwoTones(fx::Controls c, float seconds = 3.0f) {
+host::Audio RunTwoTones(fx::Controls c, float seconds = 3.0f, float steady = 0.0f) {
   fx::harmtrem_modern::Effect fx;
   fx.Init(48000.0f);
+  fx.SetSteadyAmount(steady);  // 0: look at the bands without the loudness correction
   return host::RunEffect(fx, TwoTones(seconds), c);
 }
 
@@ -81,6 +85,7 @@ TEST(harmtrem_modern_warm_voicing_adds_moving_notch) {
   auto swing = [](Toggle voicing) {
     fx::harmtrem_modern::Effect fx;
     fx.Init(48000.0f);
+  fx.SetSteadyAmount(0.0f);  // look at the bands without the loudness correction
     fx::Controls c = Plain();
     c.knob[4] = 0.3f;
     c.knob[1] = 0.6f;
@@ -145,18 +150,16 @@ TEST(harmtrem_modern_softness_rounds_the_dips) {
   CHECK_NEAR(MaxDb(soft), MaxDb(hard), 0.5f);
 }
 
-TEST(harmtrem_modern_steady_loudness_flattens_perceived_level) {
+TEST(harmtrem_modern_half_steady_loudness_tames_perceived_wobble) {
   // Loudness proxy for the two tones, as the ear weights them at 70 phon
   // (100 Hz counts 12 dB less than 1 kHz, 3 kHz 3.5 dB more) with
-  // Zwicker's power^0.3 per band. Steady mode should shrink its wobble a
-  // lot. (Pure tones sit in one critical band each, so this check ignores
-  // the effect's band-width weighting; it still has to improve by 3x.)
-  auto wobble = [](Toggle loudness) {
+  // Zwicker's power^0.3 per band. The pedal's always-on half-steady
+  // correction should land between none and full.
+  auto wobble = [](float steady) {
     fx::Controls c = Plain();
     c.knob[4] = 0.3f;
     c.knob[1] = 0.8f;
-    c.toggle[1] = loudness;
-    const auto out = RunTwoTones(c, 4.0f);
+    const auto out = RunTwoTones(c, 4.0f, steady);
     const auto lo = Envelope(out.left, kLowHz, 48000);
     const auto hi = Envelope(out.left, kHighHz, 48000);
     std::vector<float> n(lo.size());
@@ -165,11 +168,12 @@ TEST(harmtrem_modern_steady_loudness_flattens_perceived_level) {
       n[i] = std::pow(wl * lo[i] * lo[i], 0.3f) + std::pow(wh * hi[i] * hi[i], 0.3f);
     return SwingDb(n);
   };
-  const float natural = wobble(Toggle::Up), steady = wobble(Toggle::Down);
-  std::printf("    loudness wobble: natural %.2f, steady %.2f (proxy dB)\n", natural, steady);
-  CHECK(steady < natural / 3.0f);
+  const float none = wobble(0.0f), half = wobble(0.5f), full = wobble(1.0f);
+  std::printf("    loudness wobble: none %.2f, half (the pedal) %.2f, full %.2f (proxy dB)\n",
+              none, half, full);
+  CHECK(full < none / 3.0f);
+  CHECK(half < 0.7f * none && half > full);
 }
-
 TEST(harmtrem_modern_three_bands_rotate) {
   // Low (100 Hz), mid (474 Hz) and high (3 kHz) tones, 3-band mode: each
   // pair of envelopes is 120 degrees apart, so correlation cos(120) = -0.5.
@@ -179,6 +183,7 @@ TEST(harmtrem_modern_three_bands_rotate) {
   in.right = in.left;
   fx::harmtrem_modern::Effect fx;
   fx.Init(48000.0f);
+  fx.SetSteadyAmount(0.0f);  // look at the bands without the loudness correction
   fx::Controls c = Plain();
   c.knob[4] = 0.3f;
   c.knob[1] = 0.5f;
@@ -215,6 +220,7 @@ TEST(harmtrem_modern_hold_footswitch_for_triplet_taps) {
   // rate becomes 3 x 1/0.6 = 5 Hz. The holds must not disturb the tempo.
   fx::harmtrem_modern::Effect fx;
   fx.Init(48000.0f);
+  fx.SetSteadyAmount(0.0f);  // look at the bands without the loudness correction
   fx::Controls c = Plain();
   c.knob[4] = 0.0f;
   c.knob[1] = 1.0f;
@@ -282,4 +288,52 @@ TEST(harmtrem_modern_warm_treble_lfo_is_more_triangular) {
               warm, sine, quarter);
   CHECK(warm < sine);
   CHECK_NEAR(warm, quarter, 0.02f);
+}
+
+TEST(harmtrem_modern_styles_measured_traits) {
+  // Toggle 2: Flint-like style swings the treble harder than the bass
+  // (swing ratio 2.2), Monument-like less (0.45), ours (modern
+  // voicing) evenly. Depth 0.5; the Flint-like treble reaches cut-off (very deep dips).
+  auto swings = [](Toggle style, float& lo_db, float& hi_db) {
+    fx::Controls c = Plain();
+    c.toggle[1] = style;
+    c.knob[4] = 0.3f;
+    c.knob[1] = 0.5f;
+    const auto out = RunTwoTones(c);
+    lo_db = SwingDb(Envelope(out.left, kLowHz, 24000));
+    hi_db = SwingDb(Envelope(out.left, kHighHz, 24000));
+  };
+  float ml, mh, fl, fh;
+  swings(Toggle::Up, ml, mh);
+  swings(Toggle::Down, fl, fh);
+  std::printf("    swing bass/treble: Monument-like %.1f/%.1f, Flint-like %.1f/%.1f dB\n", ml, mh, fl, fh);
+  CHECK(fh > fl + 4.0f);
+  CHECK(ml > mh + 3.0f && ml - mh < 8.0f);
+}
+
+TEST(harmtrem_modern_linear_style_has_rounder_dips) {
+  // Same peak-to-peak swing in dB, but the linear law (Monument-like)
+  // spends more of the cycle in the lower half of its dB range than our
+  // equal-power law, i.e. its dips are wider and rounder, not sharp Vs.
+  auto lower_half = [](Toggle style, float depth, float& pp) {
+    fx::Controls c = Plain();
+    c.toggle[1] = style;
+    c.knob[4] = 0.3f;
+    c.knob[1] = depth;
+    const auto e = Envelope(RunTwoTones(c, 4.0f).left, kLowHz, 48000);
+    std::vector<float> db;
+    for (float v : e) db.push_back(20.0f * std::log10(std::fmax(v, 1e-6f)));
+    float mn = 1e9f, mx = -1e9f;
+    for (float v : db) mn = std::fmin(mn, v), mx = std::fmax(mx, v);
+    pp = mx - mn;
+    int n = 0;
+    for (float v : db) n += v < 0.5f * (mn + mx);
+    return float(n) / float(db.size());
+  };
+  float pp_lin, pp_eq;
+  const float lin = lower_half(Toggle::Up, 0.65f, pp_lin);
+  const float eq = lower_half(Toggle::Middle, 0.9f, pp_eq);
+  std::printf("    lower-half time: linear %.2f (%.1f dB), equal-power %.2f (%.1f dB)\n", lin, pp_lin, eq, pp_eq);
+  CHECK(std::fabs(pp_lin - pp_eq) < 3.0f);
+  CHECK(lin > eq + 0.05f);
 }
