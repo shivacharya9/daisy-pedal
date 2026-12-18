@@ -1,11 +1,11 @@
 // terrarium_up.h: the octave-up half of the Terrarium Poly Octave, as a
-// reusable engine for hybrids (see effects/octave_hybrid).
+// reusable engine for hybrids (see dev/octave/octave_hybrid).
 //
 // From Steven Schulteis's Terrarium Poly Octave (github.com/schult/
 // terrarium-poly-octave, MIT licence, (c) 2024 Steven Schulteis), via our
-// port in effects/octave_terrarium (read its header for the whole idea).
+// port in dev/octave/octave_terrarium (read its header for the whole idea).
 // This is the same filter bank and the same octave-up formula, with the
-// octave-down code removed. effects/octave_terrarium keeps its own copy on
+// octave-down code removed. dev/octave/octave_terrarium keeps its own copy on
 // purpose: it is the reference and should not change when this does.
 //
 // In short: 80 narrow complex band-pass filters from 60 Hz to ~1.7 kHz,

@@ -9,7 +9,7 @@
 // This header holds the shared parts so each effect.h only shows its idea:
 //
 //   LowDelayStft<N, Tag>  the low-delay analysis/synthesis of v7 (see
-//                         effects/octave_lpv/effect.h for the why).
+//                         dev/octave/octave_lpv/effect.h for the why).
 //   OctaveShell<Derived>  controls, resampling, gains, EQ, latency switch.
 //                         Derived provides Configure(hop) and
 //                         float Step(float x8k) -> octave sample at 8 kHz.

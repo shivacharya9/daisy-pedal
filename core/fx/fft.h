@@ -6,7 +6,7 @@
 //     the Daisy. Doing two of those plus the effect's own work inside one
 //     1 ms audio block would eat most of that block in a single burst, so
 //     the effect spreads the work over several blocks (see
-//     effects/octave_pv). That needs an FFT you can pause between steps.
+//     dev/octave/octave_pv). That needs an FFT you can pause between steps.
 //   CMSIS is ~2-3x faster per FFT; swapping it in later is an optimisation.
 //
 // How a real FFT of size N is done with a complex FFT of size M = N/2:

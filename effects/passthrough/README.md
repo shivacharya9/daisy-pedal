@@ -4,7 +4,7 @@
 on new hardware to check wiring, levels and noise before anything else.
 
 ## Controls
-None. Footswitch 2 still toggles bypass (you should hear no difference).
+None. Holding footswitch 2 still toggles bypass (you should hear no difference).
 
 ## Review notes
 - [x] Bit-exact on the desktop (`passthrough_is_bit_exact`).

@@ -16,10 +16,12 @@ jobs:
           submodules: recursive
       - run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
       - run: make libs
-      - name: Build every effect
+      - name: Build every effect (and every kept experiment in dev/)
         run: |
-          for e in $(ls effects | grep -v '^_'); do
-            make firmware EFFECT=$e
+          for d in effects/*/ dev/*/*/; do
+            e=$(basename $d)
+            case $e in _*) continue;; esac
+            [ -f $d/effect.h ] && make firmware EFFECT=$e
           done
       - uses: actions/upload-artifact@v4
         with:

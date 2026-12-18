@@ -18,11 +18,15 @@ target_compile_options(DaisySP PRIVATE -w)
 get_target_property(DSP_INC DaisySP INTERFACE_INCLUDE_DIRECTORIES)
 set_target_properties(DaisySP PROPERTIES INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${DSP_INC}")
 
-# Every folder in effects/ with an effect.h is an effect. Folders starting
-# with "_" are ignored. The registry is generated so adding an effect never
-# needs a CMake edit.
-file(GLOB EFFECT_HEADERS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/effects/*/effect.h)
-file(GLOB EFFECT_TESTS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/effects/*/test.cpp)
+# Every folder in effects/ with an effect.h is an effect, and so is every
+# dev/<project>/<name>/ folder (experiments kept buildable for comparison,
+# e.g. dev/octave/). Folders starting with "_" are ignored. The registry is
+# generated so adding an effect never needs a CMake edit. Effect folder
+# names must be unique across effects/ and dev/.
+file(GLOB EFFECT_HEADERS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/effects/*/effect.h
+     ${CMAKE_SOURCE_DIR}/dev/*/*/effect.h)
+file(GLOB EFFECT_TESTS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/effects/*/test.cpp
+     ${CMAKE_SOURCE_DIR}/dev/*/*/test.cpp)
 set(REG_INCLUDES "")
 set(REG_ENTRIES "")
 foreach(hdr ${EFFECT_HEADERS})
@@ -31,7 +35,8 @@ foreach(hdr ${EFFECT_HEADERS})
   if(name MATCHES "^_")
     continue()
   endif()
-  string(APPEND REG_INCLUDES "#include \"effects/${name}/effect.h\"\n")
+  file(RELATIVE_PATH rel ${CMAKE_SOURCE_DIR} ${hdr})
+  string(APPEND REG_INCLUDES "#include \"${rel}\"\n")
   string(APPEND REG_ENTRIES "      {\"${name}\", [] { return std::unique_ptr<fx::EffectBase>(new fx::${name}::Effect()); }},\n")
 endforeach()
 configure_file(host/registry.cpp.in ${CMAKE_BINARY_DIR}/generated/registry.cpp @ONLY)

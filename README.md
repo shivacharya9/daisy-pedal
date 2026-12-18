@@ -7,6 +7,7 @@ on a laptop before it goes near the hardware.
 ```
 core/fx/        hardware-free framework (effect interface, smoothing, DSP helpers)
 effects/<name>/ one folder per effect: effect.h, test.cpp, README.md
+dev/<project>/   experiments kept for comparison (dev/octave: 16 octave versions)
 host/           desktop tools: fxrender (effect -> WAV), fxgen (test signals)
 tests/          tiny test framework + safety tests run on every effect
 firmware/       wires ONE effect to the Hothouse (bypass, LEDs, DFU, CPU meter)
@@ -14,6 +15,19 @@ hothouse/       Cleveland Music Co.'s Hothouse hardware class (GPL-3.0)
 lib/            libDaisy v9.0.0 and DaisySP (git submodules)
 docs/           REVIEW_CHECKLIST.md
 ```
+
+## Effects
+
+| Effect | What it is |
+| --- | --- |
+| [octave](effects/octave/README.md) | Polyphonic octave pedal: one and two octaves up and down, Leslie / doubling chorus, aging. The default build |
+| [delay](effects/delay/README.md) | Digital echo; repeats get darker as they fade |
+| [overdrive](effects/overdrive/README.md) | Classic overdrive |
+| [tremolo](effects/tremolo/README.md) | Amp-style tremolo |
+| [passthrough](effects/passthrough/README.md) | Does nothing: for testing the hardware |
+
+The octave's development history and its 16 earlier versions are in
+[dev/octave](dev/octave/README.md).
 
 ## Desktop quick start (no hardware)
 
@@ -51,8 +65,10 @@ make flash EFFECT=delay         # pedal in DFU mode: hold both footswitches 2 s
 make flash-log EFFECT=delay     # prints CPU load over USB serial
 ```
 
-On the pedal: footswitch 2 = bypass (LED 2 on = effect on), footswitch 1
-belongs to the effect, both held for 2 s = reboot into flash mode.
+On the pedal: footswitch 2 is reserved for switching effects (tap = next
+effect, once the pedal holds several; hold 0.5 s = bypass, LED 2 on =
+effect on), footswitch 1 belongs to the effect, both held for 2 s =
+reboot into flash mode.
 
 The `.bin` files also work with the browser-based
 [Hothouse Flasher](https://clevelandmusicco.github.io/HothouseFlasher/) and
