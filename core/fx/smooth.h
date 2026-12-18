@@ -19,7 +19,13 @@ class Smoothed {
   }
   void SetTarget(float t) { target_ = t; }
   void Snap(float v) { value_ = target_ = v; }
-  float Next() { return value_ += coeff_ * (target_ - value_); }
+  float Next() {
+    const float d = target_ - value_;
+    // Gliding toward 0 would otherwise shrink forever into denormal
+    // numbers, which are very slow on desktop CPUs. Land once we're there.
+    if (std::fabs(d) < 1e-12f) return value_ = target_;
+    return value_ += coeff_ * d;
+  }
   float Value() const { return value_; }
   float Target() const { return target_; }
 

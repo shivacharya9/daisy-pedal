@@ -8,6 +8,7 @@
 //   --t1 up|mid|down ...      toggle positions (default up)
 //   --sweep k2                sweep a knob from 0 to 1 across the file
 //   --tap 0.5                 press footswitch 1 every 0.5 s (tap tempo)
+//   --hold 4:9                hold footswitch 1 down from 4 s to 9 s
 //   --block 48                audio block size (pedal default: 48)
 //   --tail 2                  append 2 s of silence to hear the effect decay
 #include <chrono>
@@ -49,7 +50,7 @@ int Usage() {
                "usage: fxrender --list\n"
                "       fxrender <effect> <in.wav> <out.wav> [--k1..--k6 v] "
                "[--t1..--t3 up|mid|down] [--sweep kN] [--tap secs] "
-               "[--block n] [--tail secs]\n");
+               "[--hold from:to] [--block n] [--tail secs]\n");
   return 2;
 }
 
@@ -71,6 +72,7 @@ int main(int argc, char** argv) {
   fx::Controls c;
   int sweep = -1;
   double tap = 0;
+  double hold_from = -1, hold_to = -1;
   size_t block = 48;
   float tail = 0;
   for (int i = 4; i < argc; ++i) {
@@ -88,6 +90,8 @@ int main(int argc, char** argv) {
       sweep = std::atoi(v + 1) - 1;
     } else if (a == "--tap") {
       tap = std::atof(v);
+    } else if (a == "--hold") {
+      if (std::sscanf(v, "%lf:%lf", &hold_from, &hold_to) != 2) return Usage();
     } else if (a == "--block") {
       block = size_t(std::atoi(v));
     } else if (a == "--tail") {
@@ -111,12 +115,19 @@ int main(int argc, char** argv) {
 
   const double duration = in.frames() / double(in.sample_rate);
   int64_t last_tap = -1;
+  bool was_down = false;
   auto automate = [&](double t, fx::Controls& cb) {
     if (sweep >= 0 && sweep < fx::kNumKnobs) cb.knob[sweep] = float(t / duration);
     if (tap > 0) {
       const int64_t n = int64_t(t / tap);
       cb.fs1_pressed = n != last_tap;
       last_tap = n;
+    }
+    if (hold_from >= 0) {
+      const bool down = t >= hold_from && t < hold_to;
+      cb.fs1_pressed = cb.fs1_pressed || (down && !was_down);
+      cb.fs1_held = down;
+      was_down = down;
     }
   };
 
