@@ -9,7 +9,8 @@
 //     for switching between effects once the pedal is a multi-effect.
 //     Tap = next effect (does nothing yet: a build holds one effect).
 //     Hold 0.5 s = bypass on/off (click-free crossfade); LED 2 shows on/off
-//   - LED 1 lights while footswitch 1 is held
+//   - LED 1 shows what the effect asks for (Led1() in fx/effect.h): by
+//     default it lights while footswitch 1 is held
 //   - holding BOTH footswitches for 2 s reboots into flash (DFU) mode
 //   - measures CPU load; build with LOG=1 to print it over USB serial
 #include <cstring>
@@ -117,7 +118,7 @@ void AudioCallback(AudioHandle::InputBuffer in, AudioHandle::OutputBuffer out,
   effect.Process(in[0], in_r, out[0], out[1], size);
   bypass.Apply(in[0], in_r, out[0], out[1], size);
 
-  led_fs1.Set(c.fs1_held ? 1.0f : 0.0f);
+  led_fs1.Set(effect.Led1(c.fs1_held));
   led_bypass.Set(bypass.Bypassed() ? 0.0f : 1.0f);
   cpu.OnBlockEnd();
 }

@@ -48,11 +48,17 @@ inline std::vector<float> Envelope(const std::vector<float>& x, float hz,
 }
 
 inline float Correlation(const std::vector<float>& a, const std::vector<float>& b) {
+  // Envelopes of different tones can differ by one window, because their
+  // window lengths differ. Compare only the part both have: reading past the
+  // shorter one picks up whatever was in memory, and the test then passes or
+  // fails by luck.
+  const size_t n = std::min(a.size(), b.size());
+  if (n == 0) return 0.0f;
   double ma = 0, mb = 0;
-  for (size_t i = 0; i < a.size(); ++i) ma += a[i], mb += b[i];
-  ma /= a.size(), mb /= b.size();
+  for (size_t i = 0; i < n; ++i) ma += a[i], mb += b[i];
+  ma /= n, mb /= n;
   double sab = 0, saa = 0, sbb = 0;
-  for (size_t i = 0; i < a.size(); ++i) {
+  for (size_t i = 0; i < n; ++i) {
     sab += (a[i] - ma) * (b[i] - mb);
     saa += (a[i] - ma) * (a[i] - ma);
     sbb += (b[i] - mb) * (b[i] - mb);
