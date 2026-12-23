@@ -54,7 +54,7 @@ class Effect final : public EffectBase {
         "Glitch sampler: Microcosm-style and other micro-looping modes on a "
         "5 s tape.",
         {"Mix (dry to wet)", "Repeats: how long events live, or how often",
-         "Time: one beat, 60 ms to 1.2 s", "Activity: density / variation",
+         "Time: one beat, 60 ms to 1.2 s; after tapping: x1/4 x1/2 x1 x2 x4 x8", "Activity: density / variation",
          "Variation A B C D, and shape within each",
          "Left of noon = darker, right = reverb"},
         {"Family: up/mid=Microcosm down=other",
@@ -94,6 +94,9 @@ class Effect final : public EffectBase {
     mode_ = 0;
     variation_ = 2;
     held_ = 0;
+    zone_ = 2;
+    knob_at_tap_ = 0.5f;
+    divide_ = tapped_ = false;
     beat_clock_ = 0.0f;
     fb_ = level_ = 0.0f;
     gain_ = 1.0f;
@@ -130,10 +133,34 @@ class Effect final : public EffectBase {
     lp_hz_.SetTarget(FastLog2(t < 0.46f ? MapExp(t / 0.46f, 300.0f, 11000.0f) : 14000.0f));
     space_amt_.SetTarget(t > 0.54f ? (t - 0.54f) / 0.46f : 0.0f);
 
-    tap_.Tap(c.fs1_pressed, c.knob[2]);
-    const float beat = tap_.Active() ? Clamp(1.0f / tap_.RateHz(), kMinBeat, kMaxBeat)
-                                     : MapExp(c.knob[2], kMinBeat, kMaxBeat);
-    if (c.fs1_pressed) beat_clock_ = 0.0f;
+    // Time. Until a tempo is tapped, Knob 3 is the beat itself. After that
+    // the taps are the beat and Knob 3 divides it, as the Microcosm's Time
+    // knob does: 1/4, 1/2, 1, 2, 4 or 8 times the tapped speed. Tapping
+    // alone changes nothing about the division until the knob is moved.
+    tap_.Tap(c.fs1_pressed, 0.0f);  // a constant: the knob never cancels taps
+    float beat = MapExp(c.knob[2], kMinBeat, kMaxBeat);
+    if (!tap_.Active()) {
+      knob_at_tap_ = c.knob[2];
+      divide_ = false;
+    } else {
+      divide_ = divide_ || std::fabs(c.knob[2] - knob_at_tap_) > 0.05f;
+      beat = 1.0f / tap_.RateHz();
+      if (divide_) {
+        const float z = c.knob[2] * 6.0f;
+        if (z < float(zone_) - 0.1f || z > float(zone_) + 1.1f) zone_ = Clamp(int(z), 0, 5);
+        static constexpr float kTimes[6] = {4, 2, 1, .5f, .25f, .125f};
+        beat *= kTimes[zone_];
+      }
+      // Out of range: halve or double, so it stays in time. Mosaic copes
+      // with longer loops than the modes that need several beats of tape.
+      const bool mosaic = family == kMicrocosm && mode == 0;
+      while (beat > (mosaic ? 2.05f : kMaxBeat)) beat *= 0.5f;
+      while (beat < kMinBeat) beat *= 2.0f;
+    }
+    if (c.fs1_pressed) {
+      beat_clock_ = 0.0f;
+      tapped_ = true;
+    }
     c_.p.time = beat * c_.fs;
     c_.p.repeats = Clamp(c.knob[1], 0.0f, 1.0f);
     c_.p.activity = Clamp(c.knob[3], 0.0f, 1.0f);
@@ -207,6 +234,8 @@ class Effect final : public EffectBase {
     l = r = 0.0f;
     const bool hit = c_.onset.Tick(in);
     c_.hit = hit && !c_.frozen;
+    c_.tapped = tapped_;
+    tapped_ = false;
     // Modes that repeat like a delay record part of their own output.
     const float fb = feedback_.Next();
     // It goes back through a 3.5 kHz low-pass: a mode that plays an octave
@@ -257,7 +286,9 @@ class Effect final : public EffectBase {
   float lp1l_ = 0, lp1r_ = 0, lp2l_ = 0, lp2r_ = 0, mix_ = 0.5f, beat_clock_ = 0, fb_ = 0, level_ = 0, gain_ = 1;
   OnePoleLowpass fb_lp_[2];
   int family_ = -1, mode_ = 0, variation_ = 2, held_ = 0;
-  bool half_ = false, fs1_held_ = false;
+  int zone_ = 2;
+  float knob_at_tap_ = 0.5f;
+  bool half_ = false, fs1_held_ = false, divide_ = false, tapped_ = false;
 };
 
 }  // namespace fx::glitch

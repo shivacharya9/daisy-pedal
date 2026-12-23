@@ -443,6 +443,7 @@ struct Context {
   float fs = 24000.0f;
   bool frozen = false;  // footswitch 1 held: the tape has stopped recording
   bool hit = false;     // a new note started on this sample
+  bool tapped = false;  // footswitch 1 went down on this sample
   // Outputs besides the grains:
   float duck = 0.0f;      // 1 = replace the dry signal (Interrupt, stutters)
   float feedback = 0.0f;  // how much of the wet signal is recorded again

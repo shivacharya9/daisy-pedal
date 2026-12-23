@@ -114,6 +114,48 @@ TEST(glitch_mosaic_variations_shift_octaves) {
   CHECK(levels(0.52f, 220.0f) < 0.01f);
 }
 
+// Where short bursts start in a recording, in seconds.
+static std::vector<double> Bursts(const std::vector<float>& x, double from_s) {
+  std::vector<double> at;
+  float env = 0;
+  double last = -1;
+  for (size_t i = size_t(from_s * kSr); i < x.size(); ++i) {
+    env = std::fmax(std::fabs(x[i]), env * 0.998f);
+    const double t = double(i) / kSr;
+    if (env > 0.02f && t - last > 0.05) at.push_back(t);
+    if (env > 0.02f) last = t;
+  }
+  return at;
+}
+// One short beep in, one sampler running: it must come back exactly once
+// per beat. (The loops used to be a crossfade too short and drifted.)
+TEST(glitch_mosaic_loops_stay_on_the_beat) {
+  struct Case { float knob3; double want; };
+  // Tap 0.6 s, then choose a division with Knob 3 (or leave it alone).
+  for (const Case k : {Case{0.5f, 0.6}, Case{0.25f, 1.2}, Case{0.58f, 0.3}, Case{0.75f, 0.15}}) {
+    fx::glitch::Effect fx;
+    fx.Init(kSr);
+    auto c = Panel(Toggle::Up, Toggle::Up, Toggle::Up);
+    c.knob[0] = 1.0f;
+    c.knob[1] = 0.8f;
+    c.knob[3] = 0.0f;  // one sampler, normal speed
+    c.knob[4] = 0.08f;
+    c.knob[2] = 0.42f;
+    host::Audio in = host::Silence(8.0f);
+    for (int i = 0; i < 1440; ++i)
+      in.left[96000 + i] = in.right[96000 + i] =
+          0.4f * std::sin(0.13f * float(i)) * std::sin(3.14159265f * float(i) / 1440.0f);
+    const auto out = Play(fx, in, c, {0.2, 0.8}, [&](double t, fx::Controls& p) {
+      if (t > 1.0 && k.want != 0.6) p.knob[2] = k.knob3;
+    });
+    const auto at = Bursts(out.left, 1.0);
+    CHECK_MSG(at.size() >= 3, "beat " + std::to_string(k.want) + ": " +
+                                  std::to_string(at.size()) + " repeats");
+    for (size_t i = 1; i < std::min<size_t>(at.size(), 4); ++i)
+      CHECK_NEAR(at[i] - at[i - 1], k.want, 0.004);
+  }
+}
+
 TEST(glitch_interrupt_replaces_the_dry_signal) {
   fx::glitch::Effect fx;
   fx.Init(kSr);

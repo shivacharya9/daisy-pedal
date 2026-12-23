@@ -36,7 +36,9 @@ class Microcosm {
     pending_ = false;
     timer_ = step_ = left_ = pieces_ = 0;
     src_ = scan_ = c.tape.Now();
-    lfo_ = 0.0f;
+    lfo_ = grid_ = 0.0f;
+    quarter_ = 3;
+    quiet_ = 1 << 20;
   }
 
   void Tick(Mode m, Context& c) {
@@ -55,45 +57,98 @@ class Microcosm {
 
  private:
   // --- Micro Loop -------------------------------------------------------------
-  // Mosaic: up to six loopers. Each grabs the last beat (or a fraction of
-  // it), loops it at its own speed while fading, then grabs something new.
-  // A loop at double speed takes half as long, so the layers drift into
-  // polyrhythms even though they all share one tempo.
+  // Mosaic: up to eight samplers. Each one takes a piece of what you just
+  // played, loops it at its own speed while it fades, then takes a new one.
+  //
+  // What the recording of the real pedal shows (Amazona.de's guitar clip, at
+  // the pedal's default 0.478 s beat). The dry guitar is mono, so left minus
+  // right holds only the effect, and its onsets repeat every
+  //   1 beat (strongest), 1/2 beat, 2 beats, 1 1/2 beats, 1/4 beat.
+  // So the loops come round every beat, a few every half beat, never every
+  // 3/4, and they stay on the grid pass after pass. The octave-up loops
+  // could be followed for at least 0.45 s before they jumped back: they also
+  // come round once a beat, so they must hold two beats of playing, read
+  // twice as fast. (Looping one beat at double speed would come round every
+  // half beat, a much busier sound.) A single pick comes back one beat later
+  // and can still be heard 5 s on, at about half its first level.
   void Mosaic(Context& c) {
-    static constexpr float kSpeed[4][6] = {
-        {1, 2, 1, 2, 2, 1},      // A: normal + octave up
-        {1, .5f, 1, .5f, 1, .5f},  // B: normal + octave down
-        {2, 2, 2, 2, 2, 2},      // C: all double speed
-        {1, 2, .5f, 4, 2, 1}};   // D: two octaves up to one down
-    static constexpr float kLen[6] = {1, 1, .5f, .5f, .75f, .25f};
-    static constexpr float kPan[6] = {-.4f, .4f, .8f, -.8f, 0, .6f};
-    const int layers = 1 + int(c.p.activity * 5.99f);
-    const float gain = 1.1f / std::sqrt(float(layers));
-    for (int i = 0; i < layers; ++i) {
+    static constexpr float kSpeed[4][kSamplers] = {
+        {1, 2, 1, 2, 1, 1, 2, 1},          // A: normal + octave up
+        {1, .5f, 1, .5f, 1, 1, .5f, 1},    // B: normal + octave down
+        {2, 2, 2, 2, 2, 2, 2, 2},          // C: all double speed
+        {1, 2, .5f, 4, 1, 2, .5f, 2}};     // D: half to quadruple speed
+    // How long one round takes, in beats, whatever the speed.
+    static constexpr float kRound[kSamplers] = {1, 1, 1, .5f, 1, .5f, 1, 1};
+    static constexpr float kPan[kSamplers] = {-.7f, .7f, 1, -1, .5f, -.9f, .9f, -.6f};
+    // Which quarter of the beat each sampler starts on. New layers enter
+    // between the old ones instead of on top of them.
+    static constexpr int kEnter[kSamplers] = {0, 2, 1, 3, 0, 2, 3, 1};
+
+    // A short note may be over when the beat comes round; it still counts.
+    quiet_ = c.Sounding() ? 0 : std::min(quiet_ + 1, 1 << 20);
+    // The grid: quarter beats, counted in fractions so it never drifts.
+    if (c.tapped) grid_ = 0.0f, quarter_ = 3;
+    grid_ -= 1.0f;
+    const bool tick = grid_ <= 0.0f;
+    if (tick) {
+      grid_ += 0.25f * c.p.time;
+      if (grid_ < 1.0f) grid_ = 0.25f * c.p.time;
+      quarter_ = (quarter_ + 1) & 3;
+    }
+
+    const int layers = 1 + int(c.p.activity * (kSamplers - 0.01f));
+    const float gain = 1.25f / std::sqrt(float(layers));
+    for (int i = 0; i < kSamplers; ++i) {
       Layer& l = layer_[i];
-      if (l.timer > 0) {
-        --l.timer;
+      const float rate = kSpeed[c.p.variation][i];
+      if (l.pass >= l.passes) {  // free: take a new piece on its quarter
+        if (i >= layers || !tick || quarter_ != kEnter[i] || quiet_ > int(c.p.time)) continue;
+        l.period = c.p.time * kRound[i];
+        // Very short rounds only buzz. Four times the speed needs four
+        // times the tape, so those rounds are half as long.
+        while (l.period < c.Ms(45)) l.period *= 2.0f;
+        if (rate > 3.0f && l.period > c.Ms(150)) l.period *= 0.5f;
+        const float tape = float(kTapeLen - 2 * Grains::kGuard) - 2.0f * kSeam;
+        float ago;
+        for (;; l.period *= 0.5f) {  // slow tempo: halve until it fits
+          l.len = l.period * rate;
+          // A fast loop must not overtake the record head. If it would, use
+          // a piece one or more rounds earlier: still in time.
+          const float need = Grains::kGuard + (rate > 1.0f ? (rate - 1.0f) * (l.period + kSeam) : 0.0f);
+          for (ago = l.len; ago < need;) ago += l.period;
+          if (ago + l.period <= tape) break;
+        }
+        l.start = c.tape.Now() - uint32_t(ago);
+        // Repeats sets a life of 1 to 16 beats, the same for all speeds. The
+        // tape is shorter than the pedal's memory, so a slow tempo caps it;
+        // knowing that now means the loop can fade instead of being cut.
+        const float life = std::min(c.p.time * FastExp2(4.0f * c.p.repeats), tape - ago);
+        l.passes = std::max(1, int(life / l.period + 0.01f));
+        l.pass = 0;
+        l.clock = 0.0f;
+      }
+      l.clock -= 1.0f;
+      if (l.clock > 0.0f) continue;
+      l.clock += l.period;
+      if (c.tape.Ago(l.start) + int(l.period) > kTapeLen - Grains::kGuard) {  // safety net
+        l.pass = l.passes;
         continue;
       }
-      const float len = std::max(c.p.time * kLen[i], c.Ms(40));
-      const int passes = Passes(c);
-      if (l.pass == 0 || l.pass >= passes || Lost(c, l.start, l.len)) {
-        l.start = c.tape.Now() - uint32_t(len);  // grab what was just played
-        l.len = len;
-        l.pass = 0;
-      }
       GrainSpec g;
-      g.rate = kSpeed[c.p.variation][i];
+      g.rate = rate;
       g.delay = float(c.tape.Ago(l.start));
-      g.dur = l.len / g.rate;
-      g.gain = gain * Fade(l.pass, passes);
+      // Each pass runs one crossfade longer than the loop and the next one
+      // starts exactly one loop later, so the seam is hidden and the loop
+      // keeps its exact length. (Starting the next pass early instead made
+      // every loop about 8% short, and it drifted off the beat.)
+      const float seam = std::min(kSeam, 0.3f * l.period);
+      g.dur = l.period + seam;
+      g.fade_in = g.fade_out = seam;
+      g.gain = gain * Fade(l.pass, l.passes);
       g.pan = kPan[i];
       g.shape = c.p.shape;
       c.Start(g);
-      // Overlap each pass with the next by one fade, so a flat-shaped loop
-      // runs through its seam without a gap.
-      l.timer = std::max(1, int(g.dur - std::min(g.fade_out, 0.4f * g.dur)));
-      if (!c.frozen || l.pass == 0) ++l.pass;
+      if (!c.frozen) ++l.pass;
     }
   }
 
@@ -195,14 +250,14 @@ class Microcosm {
       if (c.p.variation == 3 && (i & 1)) std::swap(g.rate, g.rate_end);
       g.slide = 0.35f;
       g.delay = float(c.tape.Ago(l.start));
-      g.dur = dur;
+      g.dur = dur + std::min(480.0f, 0.3f * dur);  // overlap the next by one fade
       g.gain = 0.62f * Fade(l.pass, passes);
       g.pan = (i - 1) * 0.7f;
       g.shape = c.p.shape;
       c.Start(g);
       if (!c.frozen || l.pass == 0) ++l.pass;
     }
-    timer_ = int(dur - std::min(480.0f, 0.4f * dur));  // overlap by one fade
+    timer_ = int(dur) - 1;  // exactly one slide per loop, so it stays on the beat
   }
 
   // --- Granules ---------------------------------------------------------------
@@ -522,8 +577,8 @@ class Microcosm {
   // --- helpers ------------------------------------------------------------------
   struct Layer {
     uint32_t start = 0;
-    float len = 0;
-    int timer = 0, pass = 0;
+    float len = 0, period = 0, clock = 0;
+    int pass = 0, passes = 0;
   };
   static int Passes(const Context& c) { return 1 + int(c.p.repeats * 11.99f); }
   static float Fade(int pass, int passes) {
@@ -550,12 +605,16 @@ class Microcosm {
   }
   uint32_t Note(int ago) const { return note_[(note_head_ - ago) & 7]; }
 
-  Layer layer_[6];
+  static constexpr int kSamplers = 8;
+  static constexpr float kSeam = 480.0f;  // 20 ms
+
+  Layer layer_[kSamplers];
   int order_[8] = {0, 1, 2, 3, 4, 5, 6, 7};
   uint32_t note_[8] = {}, src_ = 0, scan_ = 0, hit_at_ = 0;
   int note_head_ = 0, note_count_ = 0;
   int timer_ = 0, wait_ = 0, step_ = 0, left_ = 0, count_ = 0, pieces_ = 0, split_ = 1;
-  int life_ = 0, life0_ = 1;
+  int life_ = 0, life0_ = 1, quarter_ = 3, quiet_ = 1 << 20;
+  float grid_ = 0;
   float src_len_ = 2400, next_len_ = 2400, lfo_ = 0, rate_ = 1;
   bool pending_ = false, side_ = false, silent_ = false, montage_ = false, reverse_ = false;
 };

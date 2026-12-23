@@ -25,7 +25,7 @@ the real pedal (see "Fitted to recordings" below). The random choices are ours.
 |---|---|
 | Knob 1 | Mix, dry to wet (noon = wet full, dry slightly lower) |
 | Knob 2 | Repeats: how long events live, or how often (Interrupt, Ratchet) |
-| Knob 3 | Time: one beat, 60 ms to 1.2 s |
+| Knob 3 | Time: one beat, 60 ms to 1.2 s. Once you have tapped a tempo it divides that instead, in six steps: x1/4, x1/2, x1, x2, x4, x8 speed (x1 is just left of noon) |
 | Knob 4 | Activity: density or variation |
 | Knob 5 | Variation A, B, C, D from left to right; within each, the envelope goes from plucked to swelling |
 | Knob 6 | Noon = neutral, left = darker, right = reverb |
@@ -75,18 +75,42 @@ Also: Tunnel loops 20 to 60 ms of each hit and keeps the bass. Ours lost 7 to
 quieter than the pedal. It starts its loop 35 ms after the pick on purpose:
 earlier matches the drum loop better, but repeats the pick noise of a guitar,
 which sounds like crackle. And Glide holds a pitch for about two thirds of
-a beat, then slides. Mosaic is unchanged and Interrupt, Haze and Arp were only
+a beat, then slides. Mosaic has its own section below. Interrupt, Haze and Arp were only
 adjusted by eye from spectrograms of guitar clips, because those have no dry
 version to subtract. The recordings don't say how the pedal's knobs were set,
 so differences of a few dB mean little.
+
+### Mosaic
+
+Measured on the guitar clip. The dry guitar in it is mono, so left minus right
+leaves only the effect, and the rhythm of its onsets shows how long the loops
+are (1 = repeats perfectly at that spacing):
+
+| Spacing in beats | 1/4 | 3/8 | 1/2 | 3/4 | 1 | 1 1/2 | 2 |
+|---|---|---|---|---|---|---|---|
+| Real pedal | .26 | .25 | .33 | .23 | **.46** | .30 | .33 |
+| Ours before | .38 | .31 | .31 | .22 | .29 | .26 | .18 |
+| Ours now | .21 | .27 | .44 | .22 | **.50** | .27 | .30 |
+
+What changed:
+- Loops are exactly one beat (some half a beat) and stay on the grid. They used
+  to be one crossfade too short, about 8% at that tempo, and drifted.
+- Octave-up loops hold two beats of playing, so they also come round once a beat.
+- Up to eight samplers instead of six, entering on different quarters of the beat.
+- Every loop lives for the same number of beats (Repeats: 1 to 16) and fades.
+
+Not known: how the pedal picks lengths and pans, and how its knobs were set in
+that clip. At slow tempos ours repeats less than the pedal, because the tape is
+5 s long. The longest beat is 2 s, so x1/4 only differs from x1/2 above about
+117 BPM.
 
 ## Cost
 
 - RAM: 240 KB tape + 36 KB state. Define `FX_GLITCH_RAM` to place the tape
   in another section (it fits the 256 KB of D2 RAM in a bootloader build).
-- Flash: 89% of 128 KB as a single-effect build.
-- CPU: on average 38,000 to 83,000 instructions per 1 ms block on an
-  emulated Cortex-M7 with the knobs at their busiest, 103,000 in the worst
+- Flash: 90% of 128 KB as a single-effect build.
+- CPU: on average 38,000 to 85,000 instructions per 1 ms block on an
+  emulated Cortex-M7 with the knobs at their busiest, 112,000 in the worst
   block (Mosaic), out of 480,000 cycles. Not yet measured on the pedal.
 
 ## Known limitations
