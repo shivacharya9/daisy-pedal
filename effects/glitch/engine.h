@@ -134,18 +134,23 @@ class Tape {
   int Ago(uint32_t t) const { return int(now_ - t); }
 
   // Fractional read, 4-point Hermite. Playing faster than 1x squeezes the
-  // spectrum upwards, past what 24 kHz can hold, so for fast reads we
-  // average two points half a step apart: a cheap low-pass whose null sits
-  // where the folding would be worst.
+  // spectrum upwards, past what 24 kHz can hold, so fast reads average two
+  // points around the position: a cheap low-pass whose null sits where the
+  // folding would be worst. The spacing grows smoothly from zero at 1x.
+  // (It used to switch on at 1.01x, off-centre: a small jump in time, and a
+  // tick in every grain that glided through that speed.)
   static float Read(int i, float f, float rate) {
     const float a = std::fabs(rate);
-    if (a <= 1.01f) return f == 0.0f ? Get(i) : Hermite(i, f);
-    const float h = f + 0.5f * a;
-    const int k = int(h);
-    return 0.5f * (Hermite(i, f) + Hermite(i + k, h - float(k)));
+    if (a <= 1.0f) return f == 0.0f ? Get(i) : Hermite(i, f);
+    const float half = 0.5f * (a < 2.0f ? a - 1.0f : 0.5f * a);
+    return 0.5f * (At(i, f - half) + At(i, f + half));
   }
 
  private:
+  static float At(int i, float f) {
+    const int k = int(std::floor(f));
+    return Hermite(i + k, f - float(k));
+  }
   static float Hermite(int i, float t) {
     const float y0 = Get(i - 1), y1 = Get(i), y2 = Get(i + 1), y3 = Get(i + 2);
     const float c1 = 0.5f * (y2 - y0);
@@ -159,8 +164,8 @@ class Tape {
 };
 
 // ---- Grains -----------------------------------------------------------------
-// One playback of one piece of tape. Everything you hear in the Microcosm
-// and "other" families is a handful of these overlapping.
+// One playback of one piece of tape. Everything you hear is a handful of these
+// overlapping.
 struct GrainSpec {
   float delay = 0;       // where to start: samples behind the record head
   float rate = 1;        // 1 = as recorded, 2 = octave up, -1 = reversed
@@ -170,7 +175,12 @@ struct GrainSpec {
   float pan = 0;         // -1 left .. +1 right
   float shape = 0.33f;   // 0 pluck, 0.33 flat, 0.67 rounded, 1 swell
   bool hann = false;     // use a Hann-like window (for clouds and drones)
-  float fade = 96;       // shortest attack and release, 4 ms
+  // Shortest attack and release. A splice in the middle of a ringing chord
+  // needs time: a fade shorter than one cycle of the lowest string (12 ms)
+  // is heard as a tick, and many of those as crackle. Only grains that
+  // begin on a pick can start fast, because the pick hides it.
+  float fade_in = 360;   // 15 ms
+  float fade_out = 480;  // 20 ms
   float lp_from = 0;     // > 0: low-pass (or band-pass) cutoff sweep, Hz
   float lp_to = 0;       // 0 = no sweep
   float q = 0.8f;
@@ -181,7 +191,7 @@ struct GrainSpec {
 class Grains {
  public:
   static constexpr int kVoices = 20;
-  static constexpr int kGuard = 400;  // keep-out zone around the record head
+  static constexpr int kGuard = 700;  // keep-out zone around the record head
 
   void Init(float fs) {
     fs_ = fs;
@@ -223,7 +233,8 @@ class Grains {
     v->left = v->dur = int(g.dur);
     v->dp = 1.0f / g.dur;
     v->hann = g.hann;
-    v->fade = 1.0f / std::min(g.fade, 0.5f * g.dur);
+    v->fade_in = 1.0f / std::min(g.fade_in, 0.4f * g.dur);
+    v->fade_out = 1.0f / std::min(g.fade_out, 0.5f * g.dur);
     SetShape(*v, g.shape);
     // Constant-power-ish pan, unity in the centre.
     v->gl = g.gain * std::min(1.0f, 1.0f - g.pan * 0.8f);
@@ -246,9 +257,9 @@ class Grains {
       if (v.ctl == 0) {
         v.ctl = kCtl;
         // Safety net: if the record head comes close anyway (freezing or
-        // unfreezing changes its speed mid-grain), fade out in 3 ms.
+        // unfreezing changes its speed mid-grain), fade out in 10 ms.
         const int d = Tape::Wrap(tape.WriteIndex() - v.i);
-        if (v.kill == 0 && (d < 300 || d > kTapeLen - 300)) v.kill = kKill;
+        if (v.kill == 0 && (d < 550 || d > kTapeLen - 550)) v.kill = kKill;
         if (v.filt) {
           v.hz *= v.hz_mul;
           v.g = FastTan(kPi * Clamp(v.hz, 40.0f, 0.42f * fs_) / fs_);
@@ -287,7 +298,7 @@ class Grains {
         env = q * q * (3.0f - 2.0f * q);  // two of these, half a grain apart, sum to 1
       } else {
         env = v.c0 + p * (v.c1 + p * v.c2);
-        const float edge = std::min(float(v.dur - v.left), float(v.left)) * v.fade;
+        const float edge = std::min(float(v.dur - v.left) * v.fade_in, float(v.left) * v.fade_out);
         if (edge < 1.0f) env *= edge * edge * (3.0f - 2.0f * edge);
       }
       if (v.kill > 0) {
@@ -307,12 +318,12 @@ class Grains {
   }
 
  private:
-  static constexpr int kKill = 72;
+  static constexpr int kKill = 240;
   static constexpr int kCtl = 16;
   struct Voice {
     bool on = false, hann = false, filt = false, band = false;
     int i = 0, left = 0, dur = 0, kill = 0, ctl = 0, crush = 0, hold = 0;
-    float f = 0, rate = 1, ratio = 0, p = 0, dp = 0, fade = 0;
+    float f = 0, rate = 1, ratio = 0, p = 0, dp = 0, fade_in = 0, fade_out = 0;
     float c0 = 1, c1 = 0, c2 = 0, gl = 1, gr = 1;
     float hz = 0, hz_mul = 1, k = 1, g = 0, a1 = 0, z1 = 0, z2 = 0, held = 0;
   };

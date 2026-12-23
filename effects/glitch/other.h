@@ -90,7 +90,7 @@ class Other {
       c.duck = 1.0f;
     }
     GrainSpec g = Piece(c, len_);
-    g.fade = 24.0f;  // 1 ms: a skip should be abrupt, but not a click
+    g.fade_in = c.Ms(6);  // a skip should be abrupt, but not a click
     c.Start(g);
     NextPitch(c);
     --pieces_;
@@ -184,8 +184,7 @@ class Other {
     const float len = std::max(c.p.time, c.Ms(50));
     GrainSpec g;
     g.rate = -1.0f;
-    g.dur = len + g.fade;
-    g.fade = c.Ms(12);
+    g.dur = len + g.fade_out;
     g.shape = 0.33f + 0.4f * c.p.activity;  // Activity: rounder, more swell
     static constexpr float kRate[4] = {-1, -2, -.5f, -1.5f};
     g.rate = kRate[c.p.variation];
@@ -211,7 +210,7 @@ class Other {
     // Repeats pushes the choice further back in time.
     const int back = 1 + c.rng.Int(1 + int(float(slices - 1) * (0.3f + 0.7f * c.p.repeats)));
     GrainSpec g;
-    g.dur = slice + g.fade;
+    g.dur = slice + g.fade_out;
     g.rate = ZoneRate(c);
     if (c.rng.Chance(0.4f * c.p.activity)) g.rate = -g.rate;
     g.delay = slice * float(back) - (g.rate < 0 ? slice : 0.0f);
@@ -248,14 +247,13 @@ class Other {
       if (--head_[i] > 0) continue;
       const float speed = kSpeed[c.p.variation][i];
       GrainSpec g;
-      g.fade = c.Ms(15);
       g.rate = speed;
       g.dur = c.p.time / std::fabs(speed) * (std::fabs(speed) > 1 ? 2.0f : 1.0f);
       g.dur = std::min(g.dur, 1.2f * c.fs);
       g.delay = speed < 0 ? 0.0f : c.p.time;
       g.gain = 0.9f / std::sqrt(float(heads));
       g.pan = i == 0 ? 0.0f : (i == 1 ? -0.8f : 0.8f);
-      head_[i] = std::max(1, int(g.dur - g.fade));
+      head_[i] = std::max(1, int(g.dur - std::min(g.fade_out, 0.4f * g.dur)));
       c.Start(g);
     }
   }
@@ -263,8 +261,7 @@ class Other {
   // --- helpers --------------------------------------------------------------------
   GrainSpec Piece(const Context& c, float len) {
     GrainSpec g;
-    g.dur = len + 48.0f;
-    g.fade = 48.0f;
+    g.dur = len + std::min(g.fade_out, 0.5f * len);
     g.rate = rate_;
     g.delay = float(c.tape.Ago(src_)) - (rate_ < 0 ? len : 0.0f);
     return g;

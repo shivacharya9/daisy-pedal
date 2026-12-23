@@ -82,7 +82,7 @@ class Microcosm {
       c.Start(g);
       // Overlap each pass with the next by one fade, so a flat-shaped loop
       // runs through its seam without a gap.
-      l.timer = std::max(1, int(g.dur - g.fade));
+      l.timer = std::max(1, int(g.dur - std::min(g.fade_out, 0.4f * g.dur)));
       if (!c.frozen || l.pass == 0) ++l.pass;
     }
   }
@@ -108,7 +108,7 @@ class Microcosm {
     }
     GrainSpec g;
     g.delay = float(c.tape.Ago(src_)) - order_[step_] * step;
-    g.dur = step + g.fade;
+    g.dur = step + g.fade_out;
     g.shape = c.p.shape;
     g.pan = (step_ & 1) ? 0.4f : -0.4f;
     switch (c.p.variation) {
@@ -177,7 +177,7 @@ class Microcosm {
       g.pan = (i - 1) * 0.7f;
       g.shape = c.p.shape;
       c.Start(g);
-      l.timer = int(dur - g.fade);
+      l.timer = int(dur - std::min(g.fade_out, 0.4f * dur));
       if (!c.frozen || l.pass == 0) ++l.pass;
     }
   }
@@ -290,6 +290,7 @@ class Microcosm {
     GrainSpec g;
     g.gain = Fade(count_, count_ + left_);
     g.dur = std::max(step * 1.3f, c.Ms(70));
+    g.fade_in = c.Ms(4);  // starts on a pick
     g.shape = 0.5f * c.p.shape;  // plucks: from sharp to flat
     g.pan = (count_ & 1) ? 0.6f : -0.6f;
     const int which = c.p.variation >= 2 ? count_ % notes : 0;  // C, D: cascade
@@ -338,7 +339,7 @@ class Microcosm {
     const float len = beat / float(split_);
     if (!silent_) {
       GrainSpec g;
-      g.dur = len + 60.0f;
+      g.dur = len + std::min(g.fade_out, 0.5f * len);
       g.rate = rate_;
       g.delay = float(c.tape.Ago(src_));
       if (rate_ < 0) g.delay -= len;  // reversed: start at the end of the piece
@@ -381,8 +382,7 @@ class Microcosm {
     const float len = beat / float(split_);
     const float done = 1.0f - float(pieces_) / float(split_);
     GrainSpec g;
-    g.dur = len + 48.0f;
-    g.fade = 48.0f;
+    g.dur = len + std::min(g.fade_out, 0.5f * len);
     g.rate = rate_;
     g.shape = c.p.shape * 0.6f;
     g.pan = 0.5f * c.rng.Bi();
@@ -435,7 +435,8 @@ class Microcosm {
     GrainSpec g;
     // Oldest first, so the arpeggio runs in the order you played it.
     g.delay = float(c.tape.Ago(Note(steps - 1 - n)));
-    g.dur = step + 60.0f;
+    g.dur = step + g.fade_out;
+    g.fade_in = c.Ms(4);  // starts on a pick
     g.shape = 0.5f * c.p.shape;
     g.pan = (step_ & 1) ? 0.5f : -0.5f;
     g.gain = std::min(1.0f, float(left_) / 6.0f);

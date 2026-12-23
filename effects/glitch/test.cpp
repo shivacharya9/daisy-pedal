@@ -10,7 +10,6 @@
 #include "signals.h"
 
 using fx::Toggle;
-using fx::glitch::Blooper;
 
 namespace {
 constexpr float kSr = 48000.0f;
@@ -44,13 +43,6 @@ fx::Controls Panel(Toggle family, Toggle bank, Toggle mode) {
   c.toggle[2] = mode;
   return c;
 }
-// Looper, everything clean: unity volume, layers never fade, no modifiers.
-fx::Controls Loop(Toggle mod1 = Toggle::Up, Toggle mod2 = Toggle::Up) {
-  fx::Controls c = Panel(Toggle::Middle, mod1, mod2);
-  c.knob[1] = 1.0f;
-  c.knob[2] = 0.0f;
-  return c;
-}
 // Run with footswitch presses at the given times, plus free automation.
 template <typename Fn>
 host::Audio Play(fx::glitch::Effect& fx, const host::Audio& in, const fx::Controls& c,
@@ -62,25 +54,8 @@ host::Audio Play(fx::glitch::Effect& fx, const host::Audio& in, const fx::Contro
     more(t, k);
   });
 }
-// A sine that plays for `on` seconds, then silence up to `total`.
-host::Audio Burst(float hz, float on, float total) {
-  host::Audio a = host::Sine(hz, 0.3f, total);
-  for (size_t i = size_t(on * kSr); i < a.frames(); ++i) a.left[i] = a.right[i] = 0.0f;
-  return a;
-}
 const auto kNothing = [](double, fx::Controls&) {};
 }  // namespace
-
-// The wet path is resampled to 24 kHz and back: it must not colour the sound.
-TEST(glitch_tape_is_flat_in_the_guitar_range) {
-  for (float hz : {100.0f, 1000.0f, 5000.0f, 9000.0f}) {
-    fx::glitch::Effect fx;
-    fx.Init(kSr);
-    // Loop one second of a sine that fits it exactly, then listen to it alone.
-    const auto out = Play(fx, Burst(hz, 1.3f, 4.0f), Loop(), {0.2, 1.2}, kNothing);
-    CHECK_NEAR(Tone(out.left, hz, 2.0, 3.8), 0.3f, 0.012f);
-  }
-}
 
 TEST(glitch_mix_at_zero_is_the_dry_signal) {
   for (Toggle f : {Toggle::Up, Toggle::Down})
@@ -171,119 +146,6 @@ TEST(glitch_hold_freezes_the_moment) {
   }
 }
 
-TEST(glitch_looper_repeats_what_was_recorded) {
-  fx::glitch::Effect fx;
-  fx.Init(kSr);
-  host::Audio in = host::Pluck(0.5f);
-  for (size_t i = size_t(2.0 * kSr); i < in.frames(); ++i) in.left[i] = in.right[i] = 0.0f;
-  in.left.resize(size_t(9 * kSr), 0.0f);
-  in.right.resize(in.left.size(), 0.0f);
-  const auto out = Play(fx, in, Loop(), {0.5, 2.0}, kNothing);
-  CHECK(fx.Looper().state() == Blooper::State::kPlaying);
-  CHECK_NEAR(fx.Looper().LoopSeconds(), 1.5f, 0.003f);
-  // Two passes of the loop, a loop length apart, are identical.
-  const size_t len = 2 * size_t(std::lround(fx.Looper().LoopSeconds() * 24000));
-  float diff = 0;
-  for (size_t i = size_t(3.0 * kSr); i < size_t(6.0 * kSr); ++i)
-    diff = std::fmax(diff, std::fabs(out.left[i] - out.left[i + len]));
-  CHECK(RmsOf(out.left, 3.0, 6.0) > 0.03f);
-  CHECK(diff < 1e-4f);
-}
-
-TEST(glitch_looper_closes_itself_when_the_tape_is_full) {
-  fx::glitch::Effect fx;
-  fx.Init(kSr);
-  Play(fx, host::Sine(220.0f, 0.3f, 7.0f), Loop(), {0.1}, kNothing);
-  CHECK(fx.Looper().state() == Blooper::State::kPlaying);
-  CHECK(fx.Looper().LoopSeconds() > 4.9f);
-}
-
-TEST(glitch_looper_stepped_speed_changes_octaves) {
-  auto run = [](float k4) {
-    fx::glitch::Effect fx;
-    fx.Init(kSr);
-    return Play(fx, Burst(440.0f, 1.3f, 5.0f), Loop(), {0.2, 1.2},
-                [k4](double t, fx::Controls& k) { if (t > 1.5) k.knob[3] = k4; });
-  };
-  const auto fast = run(0.7f), slow = run(0.33f), back = run(0.0f);
-  CHECK(Tone(fast.left, 880.0f, 2.0, 4.5) > 0.2f);
-  CHECK(Tone(fast.left, 440.0f, 2.0, 4.5) < 0.01f);
-  CHECK(Tone(slow.left, 220.0f, 2.0, 4.5) > 0.2f);
-  CHECK(Tone(back.left, 440.0f, 2.0, 4.5) > 0.2f);  // reversed: same pitch
-}
-
-// The Blooper trick: overdubbing with a modifier on makes it permanent.
-TEST(glitch_looper_overdub_imprints_the_modifier) {
-  fx::glitch::Effect fx;
-  fx.Init(kSr);
-  // Loop 1 s; half speed on at 2 s; overdub (playing nothing) for exactly
-  // one pass from 3 s to 4 s; modifier off again at 4.5 s.
-  const auto out = Play(fx, Burst(440.0f, 1.3f, 8.0f), Loop(), {0.2, 1.2, 3.0, 4.05},
-                        [](double t, fx::Controls& k) {
-                          if (t > 2.0 && t < 4.5) k.knob[3] = 0.33f;
-                        });
-  CHECK(fx.Looper().state() == Blooper::State::kPlaying);
-  CHECK(Tone(out.left, 220.0f, 5.0, 7.8) > 0.2f);
-  CHECK(Tone(out.left, 440.0f, 5.0, 7.8) < 0.05f);
-}
-
-TEST(glitch_looper_layers_fade_only_while_overdubbing) {
-  auto run = [](bool overdub) {
-    fx::glitch::Effect fx;
-    fx.Init(kSr);
-    auto c = Loop();
-    c.knob[1] = 0.3f;
-    std::vector<double> presses = {0.2, 1.2};
-    if (overdub) presses.push_back(2.0);
-    const auto out = Play(fx, Burst(440.0f, 1.3f, 9.0f), c, presses, kNothing);
-    return Tone(out.left, 440.0f, 7.0, 8.8);
-  };
-  CHECK_NEAR(run(false), 0.3f, 0.01f);
-  CHECK(run(true) < 0.03f);
-}
-
-// Second modifiers: the trimmer shortens the period, the dropper leaves
-// holes, the stutter repeats a slice.
-TEST(glitch_looper_second_modifiers) {
-  auto run = [](Toggle mod, float k5) {
-    fx::glitch::Effect fx;
-    fx.Init(kSr);
-    host::Audio in = host::Pluck(0.5f);
-    for (size_t i = size_t(2.1 * kSr); i < in.frames(); ++i) in.left[i] = in.right[i] = 0.0f;
-    in.left.resize(size_t(8 * kSr), 0.0f);
-    in.right.resize(in.left.size(), 0.0f);
-    return Play(fx, in, Loop(Toggle::Up, mod), {0.0, 2.0},
-                [k5](double t, fx::Controls& k) { if (t > 3.0) k.knob[4] = k5; });
-  };
-  // How different is the sound from itself, `lag` seconds later?
-  auto period_error = [](const host::Audio& a, double lag) {
-    double d = 0, e = 0;
-    const size_t n = size_t(std::lround(lag * 24000)) * 2;
-    for (size_t i = size_t(5.0 * kSr); i < size_t(7.0 * kSr); ++i) {
-      d += std::pow(a.left[i] - a.left[i + n], 2);
-      e += std::pow(a.left[i], 2);
-    }
-    return d / e;
-  };
-  CHECK(period_error(run(Toggle::Down, 0.5f), 0.5) > 0.5);   // off
-  CHECK(period_error(run(Toggle::Down, 0.75f), 0.5) < 0.01);  // trimmed to a quarter
-  CHECK(period_error(run(Toggle::Up, 0.75f), 0.25) < 0.02);  // stutters 1/8
-  const auto drops = run(Toggle::Middle, 0.8f);
-  int holes = 0;
-  for (int i = 0; i < 80; ++i) holes += RmsOf(drops.left, 4 + i * 0.025, 4.025 + i * 0.025) < 1e-3f;
-  CHECK(holes > 10);
-  CHECK(holes < 75);
-}
-
-TEST(glitch_looper_hold_erases) {
-  fx::glitch::Effect fx;
-  fx.Init(kSr);
-  const auto out = Play(fx, Burst(440.0f, 1.3f, 5.0f), Loop(), {0.2, 1.2, 2.0},
-                        [](double t, fx::Controls& k) { k.fs1_held = t > 2.0 && t < 3.0; });
-  CHECK(fx.Looper().state() == Blooper::State::kEmpty);
-  CHECK(RmsOf(out.left, 3.0, 5.0) < 1e-5f);
-}
-
 // Splices are crossfaded: with a low sine as input, any click would show up
 // as energy where there is none otherwise. Third differences are a crude
 // but effective high-pass.
@@ -306,17 +168,37 @@ TEST(glitch_splices_do_not_click) {
     CHECK_MSG(worst(out, 0.2) < 0.004f, "mode " + std::to_string(m) + " " +
                                             std::to_string(worst(out, 0.2)));
   }
-  // The looper, with every modifier moved around during an overdub.
-  for (int m = 0; m < 9; ++m) {
-    fx::glitch::Effect fx;
-    fx.Init(kSr);
-    const auto out = Play(fx, in, Loop(Toggle(m / 3), Toggle(m % 3)), {0.3, 1.9, 3.0, 4.2},
-                          [](double t, fx::Controls& k) {
-                            if (t > 2.2) k.knob[3] = 0.3f;
-                            if (t > 2.6) k.knob[4] = 0.7f;
-                            if (t > 5.0) k.knob[3] = k.knob[4] = 0.5f;
-                          });
-    CHECK_MSG(worst(out, 0.2) < 0.008f, "looper " + std::to_string(m) + " " +
-                                            std::to_string(worst(out, 0.2)));
-  }
+}
+
+// Crackle: splices in a ringing chord. A pure sine with long fades hides
+// them, so use a chord of low partials and look above it: 3 kHz up, where
+// this input has nothing. Glide passes smoothly through 1x here, which
+// used to tick.
+TEST(glitch_chords_do_not_crackle) {
+  host::Audio in = host::Silence(6.0f);
+  for (float hz : {82.4f, 123.5f, 164.8f, 246.9f, 329.6f})
+    for (size_t i = 0; i < in.frames(); ++i)
+      in.left[i] = in.right[i] += 0.09f * std::sin(6.2831853f * hz * float(i) / kSr);
+  for (size_t i = 0; i < 2400; ++i) in.left[i] = in.right[i] *= float(i) / 2400.0f;
+  for (int m = 0; m < 18; ++m)
+    for (float v : {0.1f, 0.3f, 0.5f}) {
+      if (m == 13 || m == 16 || m == 17) continue;  // feed back shifted copies
+      fx::glitch::Effect fx;
+      fx.Init(kSr);
+      auto c = Panel(m < 9 ? Toggle::Up : Toggle::Down, Toggle(m / 3 % 3), Toggle(m % 3));
+      c.knob[0] = 1.0f;
+      c.knob[4] = v;
+      const auto out = host::RunEffect(fx, in, c);
+      // Four one-pole high-passes at 3 kHz.
+      fx::OnePoleLowpass lp[4];
+      for (auto& f : lp) f.SetCutoff(3000.0f, kSr);
+      float worst = 0;
+      for (size_t i = 0; i < out.frames(); ++i) {
+        float x = out.left[i];
+        for (auto& f : lp) x -= f.Process(x);
+        if (i > 12000) worst = std::fmax(worst, std::fabs(x));
+      }
+      CHECK_MSG(worst < 0.008f, "mode " + std::to_string(m) + " variation " +
+                                    std::to_string(v) + ": " + std::to_string(worst));
+    }
 }

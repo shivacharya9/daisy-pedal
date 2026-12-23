@@ -21,7 +21,7 @@ docs/           REVIEW_CHECKLIST.md
 | Effect | What it is |
 | --- | --- |
 | [octave](effects/octave/README.md) | Polyphonic octave pedal: one and two octaves up and down, Leslie / doubling chorus, aging. The default build |
-| [glitch](effects/glitch/README.md) | Glitch sampler and short looper: Microcosm-style, Blooper-style and other modes, in 5 s of internal RAM |
+| [glitch](effects/glitch/README.md) | Glitch sampler: Microcosm-style and other micro-looping modes, in 5 s of internal RAM |
 | [delay](effects/delay/README.md) | Digital echo; repeats get darker as they fade |
 | [overdrive](effects/overdrive/README.md) | Classic overdrive |
 | [tremolo](effects/tremolo/README.md) | Amp-style tremolo |

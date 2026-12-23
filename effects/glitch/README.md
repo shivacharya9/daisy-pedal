@@ -1,43 +1,35 @@
 # glitch
 
-A short sampler and looper with three personalities on Toggle 1: Hologram
-Microcosm style, Chase Bliss Blooper style, and a set of tricks from other
-glitch pedals. It records onto a 5.12 s "tape" in internal RAM, so it works
+A short sampler and micro-looper: Hologram Microcosm style modes, and a set
+of tricks from other glitch pedals. It records onto a 5.12 s "tape" in internal RAM, so it works
 on the 1 MB Daisy Seed3 (no SDRAM).
 
-These are approximations written from the manuals and reviews. Neither
-company has published its algorithms, and timings and probabilities are ours.
+These are approximations written from the manuals and reviews. Hologram has
+not published its algorithms, and the timings and probabilities are ours.
 
 ## Modes
 
 | Toggle 1 | Toggle 2 | Toggle 3 up | Toggle 3 middle | Toggle 3 down |
 |---|---|---|---|---|
-| **Up: Microcosm** | Up: micro loop | Mosaic: overlapping loops at several speeds | Seq: last beats reshuffled in 8 steps | Glide: loops that slide in pitch |
+| **Up or middle: Microcosm** | Up: micro loop | Mosaic: overlapping loops at several speeds | Seq: last beats reshuffled in 8 steps | Glide: loops that slide in pitch |
 | | Middle: granules | Haze: grain cloud, a pad | Tunnel: each note becomes a drone | Strum: chains of repeated picks |
 | | Down: glitch | Blocks: playing triggers rearranged blocks | Interrupt: bursts replace the dry signal | Arp: recent notes as an arpeggio |
 | **Down: other** | Up: stutter | Pick stutter: each note repeats itself | CD skip | Ratchet: beat repeat, finer and finer |
 | | Middle: stretch | Smear: time-stretch | Slip: resampling at another speed | Reverse |
 | | Down: slice | Shuffle: random slices | Scatter: grains with their own pitch | Three heads: three speeds at once |
 
-**Middle: Blooper** runs two modifiers at once:
-
-| | Up | Middle | Down |
-|---|---|---|---|
-| Toggle 2 (set by Knob 4) | Stepped speed: 1.5, 2, 3, 4x right; 0.75, 0.5, 0.25x, then reverse left | Smooth speed: to 2x right; stop, then reverse left | Scrambler: pattern right, random left |
-| Toggle 3 (set by Knob 5) | Stutter: what comes next right, what just played left; further = shorter | Dropper: pattern right, random left | Trimmer: keep the start right, the end left, down to 1/32 |
-
 ## Controls
 
-| Control | Microcosm and other | Blooper |
-|---|---|---|
-| Knob 1 | Mix, dry to wet (noon = both full) | Loop volume (noon = as recorded, full = 2x) |
-| Knob 2 | Repeats: how long events live, or how often (Interrupt, Ratchet) | Repeats: how long layers last while overdubbing (full = forever) |
-| Knob 3 | Time: one beat, 60 ms to 1.2 s | Stability: 0 = clean, up = wow, flutter, hiss, dull |
-| Knob 4 | Activity: density or variation | Modifier 1, noon = off |
-| Knob 5 | Variation A, B, C, D from left to right; within each, the envelope goes from plucked to swelling | Modifier 2, noon = off |
-| Knob 6 | Noon = neutral, left = darker, right = reverb | same |
-| Footswitch 1 | Tap = tempo, hold = freeze | Press = record, play, overdub, play...; hold 0.7 s = erase |
-| LED 1 | Flashes the beat, solid while frozen | Solid = recording, flash = top of loop, fast blink = overdub |
+| Control | What it does |
+|---|---|
+| Knob 1 | Mix, dry to wet (noon = both full) |
+| Knob 2 | Repeats: how long events live, or how often (Interrupt, Ratchet) |
+| Knob 3 | Time: one beat, 60 ms to 1.2 s |
+| Knob 4 | Activity: density or variation |
+| Knob 5 | Variation A, B, C, D from left to right; within each, the envelope goes from plucked to swelling |
+| Knob 6 | Noon = neutral, left = darker, right = reverb |
+| Footswitch 1 | Tap = tempo, hold = freeze |
+| LED 1 | Flashes the beat, solid while frozen |
 
 ### Knob 5 per mode
 
@@ -59,12 +51,6 @@ company has published its algorithms, and timings and probabilities are ours.
 | Shuffle, Scatter | as played | octaves | fifths and octaves | anything |
 | Three heads | 1, 1/2, 2 | 1, 3/2, 1/2 | 1, 2, 4 | 1, -1, -1/2 |
 
-## Additive overdubbing
-
-An overdub records the loop *as you hear it*, modifiers included. Set half
-speed, overdub one pass, switch the modifier off: the loop is now an octave
-lower for good.
-
 ## Cost
 
 - RAM: 240 KB tape + 35 KB state. Define `FX_GLITCH_RAM` to place the tape
@@ -76,9 +62,8 @@ lower for good.
 
 ## Known limitations
 
-- Nothing older than 5.12 s exists, so long loops and very long drones
-  aren't possible, and Mosaic layers refresh before they are recorded over.
+- Nothing older than 5.12 s exists, so very long drones aren't possible, and Mosaic layers refresh before they are recorded over.
 - The wet path is limited to about 10.5 kHz.
-- Moving Toggle 1 to or from the Blooper position erases the loop.
-- Overdubbing at high speeds stacks octaves with every pass, and soon gets
-  shrill.
+- Scatter and Slip with much Repeats feed shifted copies back, so each lap
+  climbs or falls again. A 3.5 kHz low-pass in that loop keeps it from
+  folding over into static.
