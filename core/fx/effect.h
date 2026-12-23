@@ -38,6 +38,9 @@ class EffectBase {
   virtual void SetControls(const Controls& c) = 0;
   virtual void Process(const float* in_l, const float* in_r, float* out_l,
                        float* out_r, size_t n) = 0;
+  // Brightness of LED 1, 0..1. By default it lights while footswitch 1 is
+  // down; effects with a tempo or a looper can show that instead.
+  virtual float Led1(bool fs1_held) const { return fs1_held ? 1.0f : 0.0f; }
 };
 
 }  // namespace fx

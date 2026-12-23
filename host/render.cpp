@@ -9,6 +9,9 @@
 //   --sweep k2                sweep a knob from 0 to 1 across the file
 //   --tap 0.5                 press footswitch 1 every 0.5 s (tap tempo)
 //   --hold 4:9                hold footswitch 1 down from 4 s to 9 s
+//   --press 1,3.5,6           press footswitch 1 at these times (looper)
+//   --at 4:k5=0.8             set a control at 4 s (k1-k6 0..1, t1-t3 0/1/2
+//                             for up/mid/down); repeat for more moves
 //   --block 48                audio block size (pedal default: 48)
 //   --tail 2                  append 2 s of silence to hear the effect decay
 #include <chrono>
@@ -17,6 +20,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "registry.h"
 #include "runner.h"
@@ -50,7 +54,7 @@ int Usage() {
                "usage: fxrender --list\n"
                "       fxrender <effect> <in.wav> <out.wav> [--k1..--k6 v] "
                "[--t1..--t3 up|mid|down] [--sweep kN] [--tap secs] "
-               "[--hold from:to] [--block n] [--tail secs]\n");
+               "[--hold from:to] [--press t,t,..] [--at t:k1=v] [--block n] [--tail secs]\n");
   return 2;
 }
 
@@ -73,6 +77,9 @@ int main(int argc, char** argv) {
   int sweep = -1;
   double tap = 0;
   double hold_from = -1, hold_to = -1;
+  std::vector<double> presses;
+  struct Move { double t; char kind; int index; float value; };
+  std::vector<Move> moves;
   size_t block = 48;
   float tail = 0;
   for (int i = 4; i < argc; ++i) {
@@ -92,6 +99,19 @@ int main(int argc, char** argv) {
       tap = std::atof(v);
     } else if (a == "--hold") {
       if (std::sscanf(v, "%lf:%lf", &hold_from, &hold_to) != 2) return Usage();
+    } else if (a == "--press") {
+      for (const char* p = v; *p;) {
+        char* end = nullptr;
+        presses.push_back(std::strtod(p, &end));
+        if (end == p) return Usage();
+        p = *end == ',' ? end + 1 : end;
+      }
+    } else if (a == "--at") {
+      Move m;
+      if (std::sscanf(v, "%lf:%c%d=%f", &m.t, &m.kind, &m.index, &m.value) != 4 ||
+          m.index < 1 || m.index > (m.kind == 'k' ? 6 : 3) || (m.kind != 'k' && m.kind != 't'))
+        return Usage();
+      moves.push_back(m);
     } else if (a == "--block") {
       block = size_t(std::atoi(v));
     } else if (a == "--tail") {
@@ -123,6 +143,16 @@ int main(int argc, char** argv) {
       cb.fs1_pressed = n != last_tap;
       last_tap = n;
     }
+    for (double& p : presses)
+      if (p >= 0 && t >= p) {
+        cb.fs1_pressed = true;
+        p = -1;  // done
+      }
+    for (const Move& m : moves)
+      if (t >= m.t) {
+        if (m.kind == 'k') cb.knob[m.index - 1] = m.value;
+        else cb.toggle[m.index - 1] = fx::Toggle(int(m.value));
+      }
     if (hold_from >= 0) {
       const bool down = t >= hold_from && t < hold_to;
       cb.fs1_pressed = cb.fs1_pressed || (down && !was_down);
