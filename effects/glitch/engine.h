@@ -169,7 +169,8 @@ class Tape {
 struct GrainSpec {
   float delay = 0;       // where to start: samples behind the record head
   float rate = 1;        // 1 = as recorded, 2 = octave up, -1 = reversed
-  float rate_end = 0;    // 0 = same as rate; otherwise glide there
+  float rate_end = 0;    // 0 = same as rate; otherwise glide there ...
+  float slide = 1;       // ... during this last part of the grain (1 = all of it)
   float dur = 2400;      // samples
   float gain = 1;
   float pan = 0;         // -1 left .. +1 right
@@ -229,8 +230,9 @@ class Grains {
     // A whole-sample start keeps 1x playback bit-exact (no interpolation).
     v->f = 0.0f;
     v->rate = g.rate;
-    v->ratio = r1 == g.rate ? 0.0f : (r1 - g.rate) / g.dur;
     v->left = v->dur = int(g.dur);
+    v->slide = int(Clamp(g.slide, 0.05f, 1.0f) * g.dur);
+    v->ratio = r1 == g.rate ? 0.0f : (r1 - g.rate) / float(v->slide);
     v->dp = 1.0f / g.dur;
     v->hann = g.hann;
     v->fade_in = 1.0f / std::min(g.fade_in, 0.4f * g.dur);
@@ -308,7 +310,7 @@ class Grains {
       l += x * env * v.gl;
       r += x * env * v.gr;
 
-      v.rate += v.ratio;
+      if (v.left <= v.slide) v.rate += v.ratio;
       const float np = v.f + v.rate;
       const int whole = int(std::floor(np));
       v.f = np - float(whole);
@@ -322,7 +324,7 @@ class Grains {
   static constexpr int kCtl = 16;
   struct Voice {
     bool on = false, hann = false, filt = false, band = false;
-    int i = 0, left = 0, dur = 0, kill = 0, ctl = 0, crush = 0, hold = 0;
+    int i = 0, left = 0, dur = 0, slide = 0, kill = 0, ctl = 0, crush = 0, hold = 0;
     float f = 0, rate = 1, ratio = 0, p = 0, dp = 0, fade_in = 0, fade_out = 0;
     float c0 = 1, c1 = 0, c2 = 0, gl = 1, gr = 1;
     float hz = 0, hz_mul = 1, k = 1, g = 0, a1 = 0, z1 = 0, z2 = 0, held = 0;

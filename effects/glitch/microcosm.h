@@ -6,9 +6,19 @@
 //   Glitch:     Blocks, Interrupt, Arp
 // (Its fourth bank, Multidelay, is left out: we already have delays.)
 //
-// Hologram has not published its algorithms. What each mode does comes from
-// the manual and from reviews; the timings, densities and probabilities are
-// our own. Every mode is a scheduler: once per sample it decides whether to
+// Hologram has not published its algorithms. The list of modes comes from
+// the manual. How they behave was measured from recordings of the real pedal:
+// Amazona.de's review has a drum loop at 100 BPM through several modes. The
+// loop repeats exactly, so the dry part can be subtracted, and what is left
+// is the pedal alone. We looked at where its pieces start, how long they
+// are, which way they play and how bright they are. The main lessons:
+//   - pieces are 1/2, 1/4 or 1/8 of a beat, never thirds;
+//   - reversed pieces are common, even in modes the manual doesn't call so;
+//   - Glide holds its pitch, then slides quickly, on the beat;
+//   - Tunnel loops very short pieces (20 to 60 ms on drums) and keeps the
+//     bass;
+//   - Seq and Blocks are darker than the source, Strum is not.
+// The probabilities are still our own guesses. Every mode is a scheduler: once per sample it decides whether to
 // start a grain. The "Activity" knob is density or variation, "Repeats" is
 // how long an event lives, as on the original.
 #pragma once
@@ -99,6 +109,8 @@ class Microcosm {
       if (left_ <= 0 || Lost(c, src_, 8 * step)) {
         src_ = c.tape.Now() - uint32_t(8 * step);
         left_ = cycles;
+        // In the recording the kick drum mostly comes back reversed.
+        reverse_ = c.rng.Chance(0.6f);
         for (int i = 0; i < 8; ++i) order_[i] = i;
         // The more activity, the further from the original order.
         const int swaps = 1 + int(c.p.activity * 8);
@@ -109,12 +121,14 @@ class Microcosm {
     GrainSpec g;
     g.delay = float(c.tape.Ago(src_)) - order_[step_] * step;
     g.dur = step + g.fade_out;
+    g.gain = 1.3f;
     g.shape = c.p.shape;
     g.pan = (step_ & 1) ? 0.4f : -0.4f;
+    g.lp_from = 3800.0f;
     switch (c.p.variation) {
       case 0:  // A: every step through its own low-pass
-        g.lp_from = 500.0f * FastExp2(4.0f * c.rng.Uni() * (0.4f + 0.6f * c.p.activity));
-        g.q = 2.5f;
+        g.lp_from = 700.0f * FastExp2(3.5f * c.rng.Uni() * (0.5f + 0.5f * c.p.activity));
+        g.q = 2.0f;
         break;
       case 1:  // B: bounces between normal and half speed
         if (c.rng.Chance(0.15f + 0.6f * c.p.activity)) {
@@ -124,10 +138,11 @@ class Microcosm {
         break;
       case 2:  // C: long overlapping steps with filter sweeps
         g.dur = step * (1.5f + 2.0f * c.p.activity);
-        g.gain = 0.75f;
-        g.lp_from = 400;
-        g.lp_to = 4000;
-        g.q = 2.0f;
+        g.gain = 1.0f;
+        g.pan *= 2.2f;  // the widest of the four
+        g.lp_from = 900;
+        g.lp_to = 2000;
+        g.q = 1.5f;
         break;
       default:  // D: a crushed second layer an octave down
         if (c.rng.Chance(0.3f + 0.7f * c.p.activity)) {
@@ -141,52 +156,60 @@ class Microcosm {
         }
         break;
     }
+    if (reverse_) {  // the same piece, from its end back to its start
+      g.delay = std::max(0.0f, g.delay - g.dur * g.rate);
+      g.rate = -g.rate;
+    }
     c.Start(g);
     timer_ = int(step);
     step_ = (step_ + 1) & 7;
   }
 
-  // Glide: overlapping short loops whose speed slides, so their pitch does.
+  // Glide: three loops that hold one speed, then slide to another in the
+  // last third of the loop and jump back. They all slide at the same moment,
+  // on the beat, so you hear steady chords with a swoop between them. The
+  // loops hold different moments, which is what makes it wide.
   void Glide(Context& c) {
     static constexpr float kFrom[4] = {.5f, 2, 1, .5f}, kTo[4] = {1, .5f, 2, 1};
-    // Faster glides with more activity: 2 beats down to a third of a beat.
-    const float dur = Clamp(c.p.time * 2.0f * FastExp2(-2.6f * c.p.activity), c.Ms(60), c.fs * 1.2f);
+    // One slide a beat at noon; every 2 beats to twice a beat.
+    const float dur = Clamp(c.p.time * 2.0f * FastExp2(-2.0f * c.p.activity), c.Ms(80), c.fs * 1.2f);
+    if (timer_ > 0) {
+      --timer_;
+      return;
+    }
+    const int passes = Passes(c);
     for (int i = 0; i < 3; ++i) {
       Layer& l = layer_[i];
-      if (l.timer > 0) {
-        --l.timer;
-        continue;
-      }
-      const int passes = Passes(c);
       if (l.pass == 0 || l.pass >= passes || Lost(c, l.start, 2 * dur)) {
-        if (l.pass == 0) {  // first ever: spread the three loops over one glide
-          l.timer = int(dur * i / 3.0f);
-          l.pass = passes;
-          continue;
-        }
-        l.start = c.tape.Now() - uint32_t(dur);
-        l.pass = 0;
+        // At the very start, spread the ages so that later on they don't
+        // all grab the same new moment.
+        const bool first = l.len == 0.0f;
+        l.start = c.tape.Now() - uint32_t(dur * (first ? 1.0f + 0.5f * i : 1.0f));
+        l.len = dur;
+        l.pass = first ? (i * passes) / 3 : 0;
       }
       GrainSpec g;
       g.rate = kFrom[c.p.variation];
       g.rate_end = kTo[c.p.variation];
+      // D: one goes up while the other comes down.
       if (c.p.variation == 3 && (i & 1)) std::swap(g.rate, g.rate_end);
+      g.slide = 0.35f;
       g.delay = float(c.tape.Ago(l.start));
       g.dur = dur;
       g.gain = 0.62f * Fade(l.pass, passes);
       g.pan = (i - 1) * 0.7f;
       g.shape = c.p.shape;
       c.Start(g);
-      l.timer = int(dur - std::min(g.fade_out, 0.4f * dur));
       if (!c.frozen || l.pass == 0) ++l.pass;
     }
+    timer_ = int(dur - std::min(480.0f, 0.4f * dur));  // overlap by one fade
   }
 
   // --- Granules ---------------------------------------------------------------
   // Haze: a cloud. Short rounded grains from random moments of the recent
   // past; so many overlap that the picking disappears and a pad remains.
   void Haze(Context& c) {
-    const float len = Clamp(c.p.time * 0.5f, c.Ms(50), c.Ms(350));
+    const float len = Clamp(c.p.time * 0.25f, c.Ms(45), c.Ms(250));
     // How far back the grains reach is how long the cloud lingers.
     const float reach = c.fs * (0.15f + 3.6f * c.p.repeats * c.p.repeats);
     if (--timer_ > 0) return;
@@ -221,19 +244,25 @@ class Microcosm {
     c.Start(g);
   }
 
-  // Tunnel: every new note becomes a drone. We skip the pick attack and
-  // loop a short piece of the sustain with two overlapping grains.
+  // Tunnel: every new note becomes a drone. A piece from right after the
+  // pick is looped with two overlapping grains, until the next note takes
+  // over. Each note gets its own loop length, from half a beat down to a
+  // 16th of one: long ones pulse, short ones buzz.
   void Tunnel(Context& c) {
-    const float base = Clamp(c.p.time * 0.5f, c.Ms(70), c.Ms(500));
     if (c.hit) {
       pending_ = true;
-      wait_ = int(c.Ms(60) + base);
+      static constexpr float kDiv[4] = {.5f, .25f, .125f, .0625f};
+      next_len_ = Clamp(c.p.time * kDiv[c.rng.Int(1 + int(c.p.activity * 3.99f))],
+                        c.Ms(22), c.Ms(500));
+      wait_ = int(c.Ms(35) + next_len_);  // skip the pick noise: looped, it crackles
     }
     if (pending_ && --wait_ <= 0) {
       pending_ = false;
-      src_ = c.tape.Now() - uint32_t(base);
-      src_len_ = base;
+      src_len_ = next_len_;
+      src_ = c.tape.Now() - uint32_t(src_len_);
+      reverse_ = c.rng.Chance(0.5f);
       life_ = life0_ = int(c.fs * (0.8f + 3.0f * c.p.repeats));
+      timer_ = 0;
     }
     lfo_ += 1.0f / (c.fs * 5.0f);  // one slow cycle every 5 s
     if (lfo_ >= 1.0f) lfo_ -= 1.0f;
@@ -247,43 +276,50 @@ class Microcosm {
     g.dur = src_len_;
     // A and D change the loop length: A slowly by itself, D with how hard
     // you play. Shorter loops buzz, longer ones pulse.
-    if (c.p.variation == 0) g.dur *= FastExp2(-3.0f * c.p.activity * tri);
+    if (c.p.variation == 0) g.dur *= FastExp2(-1.5f * c.p.activity * tri);
     if (c.p.variation == 3)
-      g.dur *= FastExp2(-3.0f * c.p.activity * Clamp(c.onset.Level() * 6.0f, 0.0f, 1.0f));
+      g.dur *= FastExp2(-2.0f * c.p.activity * Clamp(c.onset.Level() * 6.0f, 0.0f, 1.0f));
     g.dur = std::max(g.dur, c.Ms(18));
     if (c.p.variation == 1) {
       g.rate = 0.5f;
-      g.lp_from = 300.0f * FastExp2(4.0f * c.p.activity * tri + 1.0f);
+      g.lp_from = 500.0f * FastExp2(3.0f * c.p.activity * tri + 1.0f);
       g.q = 2.0f;
     }
     if (c.p.variation == 2) {
-      g.band = true;
-      g.lp_from = 350.0f * FastExp2(3.0f * c.p.activity * tri);
-      g.q = 3.0f;
+      // A resonant low-pass, not a band-pass: the pedal's sweep rides on
+      // top of a drone that keeps its bass.
+      g.lp_from = 400.0f * FastExp2(4.0f * c.p.activity * tri);
+      g.q = 4.0f;
     }
     if (Lost(c, src_, g.dur)) {
       life_ = 0;
       return;
     }
     g.delay = float(c.tape.Ago(src_));
-    g.gain = 1.2f * std::min(1.0f, 2.0f * float(life_) / float(life0_));
+    if (reverse_) {
+      g.delay = std::max(0.0f, g.delay - g.dur * g.rate);
+      g.rate = -g.rate;
+    }
+    g.gain = 1.6f * std::min(1.0f, 2.0f * float(life_) / float(life0_));
     side_ = !side_;
-    g.pan = side_ ? 0.5f : -0.5f;
+    g.pan = side_ ? 0.75f : -0.75f;
+    if (g.lp_from == 0.0f) g.lp_from = 5000.0f;
     c.Start(g);
     timer_ = int(0.5f * g.dur);
   }
 
-  // Strum: every pick is echoed as a rhythmic chain of that same pick.
+  // Strum: every pick is echoed as a rhythmic chain of that same pick. The
+  // grid keeps running through new picks; if each one restarted it, busy
+  // playing would silence the echoes. Some of them play backwards.
   void Strum(Context& c) {
+    const float step = StrumStep(c);
     if (c.hit) {
       AddNote(c);
+      if (left_ <= 0) timer_ = int(step);
       left_ = 1 + int(c.p.repeats * 15.99f);
       count_ = 0;
-      // Density: 1, 2, 3 or 4 plucks a beat.
-      timer_ = int(StrumStep(c));
     }
     if (left_ <= 0 || --timer_ > 0) return;
-    const float step = StrumStep(c);
     timer_ = int(step);
     const int notes = std::min(note_count_, 4);
     if (notes == 0) return;
@@ -292,7 +328,7 @@ class Microcosm {
     g.dur = std::max(step * 1.3f, c.Ms(70));
     g.fade_in = c.Ms(4);  // starts on a pick
     g.shape = 0.5f * c.p.shape;  // plucks: from sharp to flat
-    g.pan = (count_ & 1) ? 0.6f : -0.6f;
+    g.pan = (count_ & 1) ? 0.8f : -0.8f;
     const int which = c.p.variation >= 2 ? count_ % notes : 0;  // C, D: cascade
     g.delay = float(c.tape.Ago(Note(which)));
     if (c.p.variation == 1) {
@@ -306,6 +342,21 @@ class Microcosm {
       c.Start(h);
     }
     if (c.p.variation == 3 && (count_ % 2)) g.rate = 2.0f;
+    // The first echoes are straight; after that a third are reversed, and
+    // the note before joins in now and then.
+    if (count_ > 0 && c.rng.Chance(0.35f)) {
+      g.delay -= g.dur * g.rate;
+      g.rate = -g.rate;
+      g.fade_in = c.Ms(15);  // no pick to hide a fast start any more
+    }
+    if (c.p.variation < 2 && notes > 1 && c.rng.Chance(0.4f)) {
+      GrainSpec h = g;
+      h.rate = 1.0f;
+      h.delay = float(c.tape.Ago(Note(1)));
+      h.pan = -g.pan;
+      h.gain *= 0.6f;
+      c.Start(h);
+    }
     c.Start(g);
     ++count_;
     if (!c.frozen) --left_;
@@ -326,32 +377,48 @@ class Microcosm {
     }
     const float beat = c.p.time;
     if (pieces_ == 0) {  // a new block: choose what and how many repeats
-      static constexpr int kSplit[5] = {1, 2, 3, 4, 8};
-      split_ = kSplit[std::min(4, int(5.0f * c.rng.Uni() * (0.35f + 0.65f * c.p.activity)))];
+      static constexpr int kSplit[5] = {2, 4, 4, 8, 16};
+      split_ = kSplit[std::min(4, int(5.0f * c.rng.Uni() * (0.4f + 0.6f * c.p.activity)))];
       pieces_ = split_;
       // Keep whole beats back, so the rearrangement stays in time.
       src_ = c.tape.Now() - uint32_t(beat * float(1 + c.rng.Int(1 + int(3 * c.p.activity))));
       rate_ = 1.0f;
-      if (c.p.variation == 1 || c.p.variation == 3) rate_ = Pick(c, 0.3f + 0.6f * c.p.activity);
-      if (c.rng.Chance(0.25f * c.p.activity)) rate_ = -rate_;
+      if (c.p.variation == 1 || c.p.variation == 3) rate_ = Pick(c, 0.8f * c.p.activity);
+      // B plays backwards most of the time, A never does.
+      static constexpr float kBack[4] = {0, .65f, .15f, .3f};
+      if (c.rng.Chance(kBack[c.p.variation])) rate_ = -rate_;
       silent_ = c.rng.Chance(0.3f * (1.0f - c.p.activity));
     }
+    // A plain stutter repeats one piece; often it hops to another in between.
+    if (pieces_ < split_ && (pieces_ & 1) == 0 && c.rng.Chance(0.6f))
+      src_ = c.tape.Now() - uint32_t(0.25f * beat * float(2 + c.rng.Int(3 + int(10 * c.p.activity))));
     const float len = beat / float(split_);
     if (!silent_) {
       GrainSpec g;
       g.dur = len + std::min(g.fade_out, 0.5f * len);
       g.rate = rate_;
       g.delay = float(c.tape.Ago(src_));
-      if (rate_ < 0) g.delay -= len;  // reversed: start at the end of the piece
+      if (rate_ < 0) g.delay = std::max(0.0f, g.delay + len * rate_);  // start at its end
+      g.gain = 1.3f;
       g.shape = c.p.shape;
       g.pan = 0.7f * c.rng.Bi();
-      if (c.p.variation == 2) {  // C: softer, filtered, overlapping
-        g.dur = len * 2.0f;
-        g.shape = std::max(0.6f, c.p.shape);
-        g.lp_from = 700.0f * FastExp2(2.0f * c.rng.Uni());
-        g.gain = 0.9f;
+      // A is dark, B a little less, C and D are as bright as the guitar.
+      if (c.p.variation == 0) g.lp_from = 2200.0f;
+      if (c.p.variation == 1) g.lp_from = 3200.0f;
+      if (c.p.variation == 3) {
+        if (c.rng.Chance(0.3f)) g.crush = 2 + c.rng.Int(3);
+        if (pieces_ == split_) {  // a soft, long copy: a haze between the hits
+          GrainSpec h = g;
+          h.hann = true;
+          h.crush = 0;
+          h.rate = 1.0f;
+          h.dur = 2.0f * beat;
+          h.delay = float(c.tape.Ago(src_));
+          h.gain = 0.6f;
+          h.pan = -g.pan;
+          c.Start(h);
+        }
       }
-      if (c.p.variation == 3) g.crush = 3 + c.rng.Int(5);
       c.Start(g);
     }
     --pieces_;
@@ -371,7 +438,7 @@ class Microcosm {
         timer_ = int(beat);
         return;
       }
-      static constexpr int kSplit[6] = {2, 3, 4, 6, 8, 12};
+      static constexpr int kSplit[6] = {2, 2, 4, 4, 8, 16};
       split_ = kSplit[std::min(5, int(6.0f * c.rng.Uni() * (0.4f + 0.6f * c.p.activity)))];
       pieces_ = split_;
       src_ = c.tape.Now() - uint32_t(beat / split_);
@@ -391,6 +458,8 @@ class Microcosm {
       g.delay = beat * 2.0f * c.rng.Uni() + len;
       if (c.p.variation != 0) g.rate = Pick(c, c.p.activity);
       if (c.rng.Chance(0.3f)) g.rate = -g.rate;
+    } else if (c.p.variation == 1 && pieces_ == 1 && c.rng.Chance(0.4f)) {
+      g.rate_end = 0.5f * g.rate;  // the burst falls off an octave at its end
     }
     if (g.rate < 0) g.delay = std::max(0.0f, g.delay - len);
     if (c.p.variation == 2) {  // C: the filter opens through the burst
@@ -429,7 +498,7 @@ class Microcosm {
     timer_ = int(step);
     const int steps = std::min(note_count_, 2 + int(c.p.activity * 6.99f));
     if (steps == 0) return;
-    static constexpr float kPattern[8] = {1, 2, 1, .5f, 2, 1, 1.5f, 2};
+    static constexpr float kPattern[8] = {1, 2, 1, .5f, 2, 1, 1, 2};
     step_ = (step_ + 1) % 8;
     const int n = step_ % steps;
     GrainSpec g;
@@ -465,10 +534,11 @@ class Microcosm {
     return c.tape.Ago(start) > kTapeLen - 2 * Grains::kGuard - int(2 * len);
   }
   static float StrumStep(const Context& c) {
-    return c.p.time / float(1 + int(c.p.activity * 3.99f));
+    // 1, 2, 4 or 8 plucks a beat, but no faster than one per 40 ms.
+    return std::max(c.Ms(40), c.p.time / float(1 << std::min(3, int(c.p.activity * 4.5f))));
   }
   static float Pick(Context& c, float wild) {  // a pitch-shift ratio
-    static constexpr float kRates[6] = {2, .5f, 1.5f, 2, .75f, 4};
+    static constexpr float kRates[6] = {2, .5f, 2, .5f, 2, 4};  // octaves only
     return c.rng.Chance(wild) ? kRates[c.rng.Int(6)] : 1.0f;
   }
   void AddNote(const Context& c) { AddNote(c, c.tape.Now()); }
@@ -486,8 +556,8 @@ class Microcosm {
   int note_head_ = 0, note_count_ = 0;
   int timer_ = 0, wait_ = 0, step_ = 0, left_ = 0, count_ = 0, pieces_ = 0, split_ = 1;
   int life_ = 0, life0_ = 1;
-  float src_len_ = 2400, lfo_ = 0, rate_ = 1;
-  bool pending_ = false, side_ = false, silent_ = false, montage_ = false;
+  float src_len_ = 2400, next_len_ = 2400, lfo_ = 0, rate_ = 1;
+  bool pending_ = false, side_ = false, silent_ = false, montage_ = false, reverse_ = false;
 };
 
 }  // namespace fx::glitch

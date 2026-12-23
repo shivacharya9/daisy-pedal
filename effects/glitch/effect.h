@@ -42,8 +42,8 @@
 
 namespace fx::glitch {
 
-// Enveloped grains are quieter than the guitar they came from: +2 dB.
-constexpr float kWetGain = 1.25f;
+// Enveloped grains are quieter than the guitar they came from: +3 dB.
+constexpr float kWetGain = 1.4f;
 constexpr float kMinBeat = 0.06f, kMaxBeat = 1.2f;  // seconds
 
 class Effect final : public EffectBase {
@@ -117,10 +117,11 @@ class Effect final : public EffectBase {
     }
     mode_ = mode;
 
-    // Knob 1. Noon = dry and wet both at full, either side fades one out.
+    // Knob 1. Noon = wet at full with the dry a little below it (on the
+    // recordings of the real pedal the effect stands well in front).
     const float m = c.knob[0];
     mix_ = m;
-    dry_.SetTarget(std::min(1.0f, 2.0f * (1.0f - m)));
+    dry_.SetTarget(std::min(1.0f, 1.5f * (1.0f - m)));
     wet_.SetTarget(kWetGain * std::min(1.0f, 2.0f * m));
 
     // Knob 6: the middle does nothing; left closes a low-pass (14 kHz to
