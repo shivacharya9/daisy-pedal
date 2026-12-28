@@ -101,7 +101,7 @@ class Effect final : public EffectBase {
          "Depth (pulse: +/-2 octaves, auto-wah: 4 octaves)",
          "Filter frequency (80 Hz to 5 kHz)", "Resonance",
          "Touch: how easily picking opens the filter (auto-wah, pulse + touch)",
-         "Level (-18 to +18 dB)"},
+         "Level (-24 to +24 dB)"},
         {"Mode: up=pulse mid=auto-wah down=pulse + touch",
          "Speed: up=1/4 or slow wah mid=1/8 or medium wah down=1/16 or quick wah",
          "Amp: up=off (use your own amp) mid=clean Bassman-style down=pushed"},
@@ -172,7 +172,8 @@ class Effect final : public EffectBase {
     // gives the gentle settings (the song's are gentle) most of the knob.
     reso_.SetTarget(3.6f * c.knob[3] * std::sqrt(c.knob[3]));
     touch_.SetTarget(MapExp(c.knob[4], 1.2f, 30.0f));
-    level_.SetTarget(MapDb(c.knob[5], -18.0f, 18.0f));
+    // A wide range, because a low, dark filter setting is also a quiet one.
+    level_.SetTarget(MapDb(c.knob[5], -24.0f, 24.0f));
 
     const Toggle mode = c.toggle[0];
     pulse_mix_.SetTarget(mode == Toggle::Middle ? 0.0f : 1.0f);
@@ -229,8 +230,7 @@ class Effect final : public EffectBase {
       // decides how wide the pulse opens.
       const float pulse_mix = pulse_mix_.Next();
       const float wah_depth = 4.0f * wah * (depth + pulse_mix * (1.0f - depth));
-      const float freq = freq_.Next();
-      const float target = freq + 2.0f * depth * pulse_mix * lfo + wah_depth * open;
+      const float target = freq_.Next() + 2.0f * depth * pulse_mix * lfo + wah_depth * open;
       // 3 ms of smoothing keeps note onsets and toggle flips from clicking.
       oct_ += oct_a_ * (target - oct_);
       const float hz = Clamp(80.0f * FastExp2(oct_), 40.0f, 9000.0f);
@@ -241,10 +241,6 @@ class Effect final : public EffectBase {
       // A ladder loses bass as resonance goes up (its gain below the cutoff
       // is 1 / (1 + k)): give most of it back.
       y *= kFilterMakeup * (1.0f + 0.7f * k);
-      // With Knob 3 below noon most of the guitar is above the cutoff and
-      // the sound gets quiet as well as dark: add 3 dB per octave down. It
-      // follows the knob, not the moving cutoff, so the pulse stays.
-      y *= FastExp2(0.5f * Clamp(3.0f - freq, 0.0f, 3.0f));
 
       // --- Amp ---
       const float drive = drive_.Next(), mix = amp_mix_.Next();

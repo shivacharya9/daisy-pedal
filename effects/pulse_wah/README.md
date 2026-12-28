@@ -17,7 +17,7 @@ Not part of the all-effects (multi-effect) build. Flash it alone with
 | Knob 3 | Filter frequency: the middle of the pulse, or where the wah rests | 80 Hz to 5 kHz, log |
 | Knob 4 | Resonance | none to nearly whistling, gentle in the first half |
 | Knob 5 | Touch: how easily picking opens the filter (not used in pulse) | log |
-| Knob 6 | Level | -18 to +18 dB, 0 at noon |
+| Knob 6 | Level | -24 to +24 dB, 0 at noon; low Knob 3 settings are quiet, so turn it up |
 | Toggle 1 | Mode | up = pulse, middle = auto-wah, down = pulse + touch |
 | Toggle 2 | Speed | up = 1/4 notes or slow wah, middle = 1/8 or medium, down = 1/16 or quick |
 | Toggle 3 | Amp model | up = off, middle = clean Bassman-style, down = pushed |
