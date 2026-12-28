@@ -22,6 +22,7 @@ docs/           REVIEW_CHECKLIST.md
 | --- | --- |
 | [octave](effects/octave/README.md) | Polyphonic octave pedal: one and two octaves up and down, Leslie / doubling chorus, aging. The default build |
 | [glitch](effects/glitch/README.md) | Glitch sampler: Microcosm-style and other micro-looping modes, in 5 s of internal RAM |
+| [pulse_wah](effects/pulse_wah/README.md) | Tempo-synced filter pulse and auto-wah, after the AdrenaLinn sounds on "I Don't Trust Myself" |
 | [delay](effects/delay/README.md) | Digital echo; repeats get darker as they fade |
 | [overdrive](effects/overdrive/README.md) | Classic overdrive |
 | [tremolo](effects/tremolo/README.md) | Amp-style tremolo |
