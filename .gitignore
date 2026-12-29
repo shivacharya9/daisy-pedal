@@ -3,3 +3,4 @@ firmware/build/
 audio/
 .DS_Store
 .vscode/
+__pycache__/
